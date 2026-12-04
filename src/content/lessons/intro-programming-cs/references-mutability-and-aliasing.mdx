@@ -1,0 +1,258 @@
+---
+title: References, Mutability, and Aliasing
+kind: lesson
+course: intro-programming-cs
+description: Object identity versus structural equality, Python reference semantics, aliasing hazards under mutation, shallow versus deep copying, and hashability invariants.
+estimatedMinutes: 450
+prerequisites:
+  - Environment frames and name-to-object bindings
+  - Compound sequences (lists, tuples) and dictionaries
+outcomes:
+  - Distinguish object identity (`is`) from structural equality (`==`) across mutable and immutable types
+  - Trace mutation propagation across aliases, shallow slices, and deep copies
+  - Explain why Python dictionary keys and set elements must preserve immutable hash invariants
+assessment: Trace heap object graphs under chained list mutations and select defensive copying boundaries without leaking internal mutable state.
+omissions:
+  - CPython `PyObject` reference-count headers and cyclic garbage collection belong to Runtime Systems.
+  - Lock-free concurrent memory reclamation belongs to Operating Systems Engineering.
+---
+import MathStatement from '../../../components/MathStatement.astro';
+import MathProof from '../../../components/MathProof.astro';
+import Ref from '../../../components/Ref.astro';
+import Quiz from '../../../components/Quiz';
+import CodeRunner from '../../../components/CodeRunner';
+import CodeExercise from '../../../components/CodeExercise';
+import FillInExercise from '../../../components/FillInExercise';
+import CaseStudy from '../../../components/CaseStudy';
+import PlantUML from '../../../components/PlantUML.astro';
+import ExerciseSet from '../../../components/ExerciseSet.astro';
+import Exercise from '../../../components/Exercise.astro';
+import ExerciseSolution from '../../../components/ExerciseSolution.astro';
+import AliasingMemoryPlayground from '../../../components/playgrounds/AliasingMemoryPlayground';
+
+Initializing a $3 \times 3$ game grid with `grid = [[0] * 3] * 3` and assigning `grid[0][1] = 9` unexpectedly sets column `1` to `9` in *all three rows* simultaneously (`[[0, 9, 0], [0, 9, 0], [0, 9, 0]]`). Variables in Python do not hold containers inside stack boxes; variables bind **references** to heap objects, and `* 3` replicates the exact same row reference three times.
+
+## Object Identity, Equality, and Reference Semantics
+
+Every Python value is a heap-allocated object carrying three properties: an immutable **identity** (`id(obj)`), a **type** (`type(obj)`), and a **value** (mutable or immutable).
+
+{/* Source tracking: Object identity, value, and mutability synthesized from Python 3 Data Model Reference (docs.python.org/3/reference/datamodel.html) and Guttag, Ch. 5. */}
+
+<MathStatement id="object-identity-vs-equality" kind="definition" title="Reference Aliasing and Equivalence">
+
+Two expressions $e_1$ and $e_2$ are **aliases** ($e_1 \text{ is } e_2$) if and only if they evaluate to the identical heap object identity: $\text{id}(e_1) = \text{id}(e_2)$. They are **structurally equal** ($e_1 == e_2$) if their type-defined equality predicate holds. Identity implies structural equality for reflexive types, whereas structural equality does not imply identity.
+
+</MathStatement>
+
+**Worked Example 1 (Mutation vs rebinding).** Trace `x = [1, 2]; y = x; x.append(3)` versus `x = [1, 2]; y = x; x = x + [3]`:
+* In `x.append(3)`, `append` mutates the shared list object in place, so `y` observes `[1, 2, 3]` and `x is y` stays `True`.
+* In `x = x + [3]`, `+` allocates a **new** list `[1, 2, 3]` and rebinds `x`, leaving `y` pointing to `[1, 2]` (`x is y` becomes `False`).
+Note that `x += [3]` on a `list` calls `__iadd__`, which mutates in place like `extend`! Meanwhile on a `tuple`, `t += (3,)` cannot mutate the immutable tuple and therefore rebinds `t` to a new tuple.
+
+**Counterexample (Row-aliasing bug in `[[0] * 3] * 3`).** Outer `* 3` evaluates `[0] * 3` once, creating one list object `R`, and binds `grid[0]`, `grid[1]`, and `grid[2]` all to `R`. A list comprehension `[[0] * 3 for _ in range(3)]` evaluates `[0] * 3` freshly on each iteration, allocating three independent row objects.
+
+<PlantUML code={`@startuml
+skinparam shadowing false
+rectangle "Shallow Copy Frame\\na = [ref1, ref2]\\nb = [ref1, ref2]" as FRM #EEF2FF
+rectangle "Inner List 0x101\\n[10, 20, 99]" as IN1 #FEE2E2
+rectangle "Inner List 0x102\\n[30, 40]" as IN2 #DCFCE7
+FRM --> IN1 : "a[0] and b[0]"
+FRM --> IN2 : "a[1] and b[1]"
+@enduml`} />
+
+## Shallow Copying, Deep Copying, and Graph Cycles
+
+Copying a nested structure can duplicate only the outermost container (**shallow copy**: `a[:]`, `list(a)`, `copy.copy(a)`) or recursively duplicate every reachable mutable object (**deep copy**: `copy.deepcopy(a)`).
+
+<AliasingMemoryPlayground client:load />
+
+<CodeRunner
+  client:load
+  title="Verify alias, shallow copy, and deepcopy object identities"
+  language="python"
+  code={`import copy
+
+a = [[10, 20], [30, 40]]
+b_alias = a
+b_shallow = a[:]
+b_deep = copy.deepcopy(a)
+b_shallow[0].append(99)
+print("after shallow inner mutate -> a:", a, "deep:", b_deep)
+print("is checks:", a is b_alias, a is b_shallow, a[0] is b_shallow[0], a[0] is b_deep[0])`}
+  output={`after shallow inner mutate -> a: [[10, 20, 99], [30, 40]] deep: [[10, 20], [30, 40]]
+is checks: True False True False`}
+/>
+
+<Quiz
+  client:load
+  title="Aliasing, augmented assignment, and copy boundaries"
+  question="Evaluate the following statements about Python references and mutation."
+  options={[
+    { id: '1', text: 'For lists `a` and `b = a[:]`, `a is b` is `False` while `a[0] is b[0]` remains `True`.', isCorrect: true },
+    { id: '2', text: 'Executing `x += [4]` on a list mutates `x` in place and preserves aliases pointing to `x`.', isCorrect: true },
+    { id: '3', text: 'Executing `tuple([1, 2])` guarantees deep immutability even if elements inside the tuple are lists.', isCorrect: false },
+    { id: '4', text: 'Calling `copy.copy(nested)` allocates fresh copies of every inner dictionary inside `nested`.', isCorrect: false }
+  ]}
+  explanation="A shallow slice `a[:]` copies only outer element references, so inner mutable lists stay shared. Tuples are immutable in length and slot bindings, yet a list stored inside a tuple `([1], 2)` can still be mutated in place (`t[0].append(9)`)."
+/>
+
+## Hashability and Key Stability Invariants
+
+Hash tables (`dict` and `set`) locate keys in $O(1)$ expected time by computing an integer bucket index from `hash(key)` when inserting, then verifying `==` within that bucket.
+
+<MathStatement id="hash-equality-contract" kind="invariant" title="Hashable Object Contract">
+
+An object $k$ is **hashable** only if:
+1. whenever $k_1 == k_2$, it must hold that $\text{hash}(k_1) == \text{hash}(k_2)$; and
+2. $\text{hash}(k)$ remains **constant throughout $k$'s lifetime** while stored in any hash-indexed container.
+
+</MathStatement>
+
+**Worked Example 2 (Why lists are unhashable while tuples of ints are hashable).** If a mutable list `[1, 2]` were hashable based on its elements, inserting it into a `set` would place it in bucket `hash([1, 2]) % cap`. Mutating the list to `[1, 2, 3]` would change its hash, stranding it in the wrong bucket so subsequent lookups return `False` even for the identical object! Python prevents this corruption by setting `__hash__ = None` on `list`, `dict`, and `set`, and even forbidding `hash(([1], 2))` because a tuple containing a mutable list cannot guarantee a constant element hash.
+
+<FillInExercise
+  client:load
+  title="Verify hashability invariants on tuples"
+  prompt={`In Python, a tuple is hashable if and only if [!blank!] of its elements are recursively hashable. Thus \`hash((1, "a"))\` succeeds, whereas \`hash((1, [2]))\` raises [!blank!].`}
+  answers={["all", "TypeError"]}
+  explanation="Tuples compute their combined hash from their elements; any unhashable element such as a list prevents the tuple from hashing and raises TypeError."
+/>
+
+<CaseStudy
+  client:load
+  title="Protecting internal representation against caller aliasing"
+  scenario="A graph class stores `self._adj` (a dictionary mapping vertex names to lists of neighbor strings). A caller runs `nbrs = graph.neighbors('A'); nbrs.append('FAKE')`, corrupting the graph's symmetric edge invariant without calling `add_edge`."
+  question="What return strategy eliminates external representation exposure while keeping lookup efficient?"
+  options={[
+    { id: '1', text: 'Return a defensive tuple `tuple(self._adj[v])` or shallow list copy `list(self._adj[v])` from `neighbors(v)`.', isCorrect: true },
+    { id: '2', text: 'Return `self._adj[v]` directly and trust external callers never to invoke `.append()` on it.', isCorrect: false },
+    { id: '3', text: 'Run `copy.deepcopy(self)` on every call to `neighbors(v)` regardless of graph size.', isCorrect: false },
+    { id: '4', text: 'Declare `self._adj` with a double underscore so Python makes its inner lists immutable.', isCorrect: false }
+  ]}
+  explanation="Returning `tuple(self._adj[v])` or `list(self._adj[v])` copies only the single neighbor list in O(deg(v)) time and prevents external mutation of internal graph state. Name mangling (`__adj`) does not make lists immutable."
+/>
+
+## Deliberate Omissions
+
+* **Weak references (`weakref`) and custom `__slots__` memory layouts:** Specialized memory-footprint optimizations belong to Systems Programming in Python.
+* **Persistent (structural-sharing) immutable trees in Clojure/Haskell:** Functional persistent data structures are noted as an alternative to defensive copying and studied in Functional Data Structures.
+
+## Exercises
+
+<ExerciseSet>
+
+<Exercise id="ex-matrix-aliasing" type="verify" level="recall" title="Diagnose Replicated Nested List References">
+
+Given `m = [[1, 2]] * 3`, predict the exact result of `m[1].append(9)` and `m[2] = [7, 8]`, specifying `m[0] is m[1]` and `m[0] is m[2]` after both statements.
+
+<ExerciseSolution hint="m[1].append(9) mutates the shared row object; m[2] = [7, 8] rebinds slot 2 of the outer list only.">
+
+**Solution:**
+
+1. Initially `m[0]`, `m[1]`, `m[2]` all alias the same inner list `[1, 2]`.
+2. `m[1].append(9)` mutates that shared list to `[1, 2, 9]`, so `m` becomes `[[1, 2, 9], [1, 2, 9], [1, 2, 9]]`.
+3. `m[2] = [7, 8]` rebinds slot 2 of the outer list to a newly created `[7, 8]`.
+Final state: `m == [[1, 2, 9], [1, 2, 9], [7, 8]]`, `m[0] is m[1] == True`, and `m[0] is m[2] == False`.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-cyclic-deepcopy" type="construct" level="transfer" title="Handle Self-Referential Cycles in Deep Copy" challenge={true}>
+
+Consider a self-referential list `a = []; a.append(a)`. Explain why a naive recursive `deep_copy(obj)` crashes with `RecursionError`, and write a cycle-safe `deep_copy(obj, memo=None)` keyed by `id(obj)`.
+
+<ExerciseSolution hint="Before copying any mutable container, check if id(obj) is already in memo; if not, allocate the empty container first and register memo[id(obj)] = clone BEFORE recursing into its elements.">
+
+**Solution:**
+
+```python
+def deep_copy(obj, memo=None):
+    if memo is None:
+        memo = {}
+    if not isinstance(obj, list):
+        return obj
+    oid = id(obj)
+    if oid in memo:
+        return memo[oid]
+    clone = []
+    memo[oid] = clone
+    for item in obj:
+        clone.append(deep_copy(item, memo))
+    return clone
+```
+Registering `memo[oid] = clone` *before* recursing into elements breaks the cycle: when `deep_copy` encounters `a` inside `a[0]`, `id(a)` is already in `memo`, so `clone.append(clone)` faithfully reproduces the cyclic graph in finite time.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-hash-mutation-bug" type="negate" level="application" title="Counterexample When Custom __eq__ Violates Hash Contract">
+
+Suppose a mutable `Point` class defines `__eq__` based on `(self.x, self.y)` and `__hash__` returning `hash((self.x, self.y))`. Trace inserting `p = Point(1, 2)` into `s = {p}`, executing `p.x = 99`, and checking `p in s`.
+
+<ExerciseSolution hint="Mutation alters hash(p) while p stays in its original bucket.">
+
+**Solution:**
+
+1. `{p}` places `p` into bucket `hash((1, 2)) % cap`.
+2. Setting `p.x = 99` changes `hash(p)` to `hash((99, 2))`, violating <Ref id="hash-equality-contract" />.
+3. Evaluating `p in s` probes bucket `hash((99, 2)) % cap`—almost certainly missing `p`'s original bucket and returning `False` even though `p` is physically inside `s`! That is why mutable value types in Python must leave `__hash__ = None`.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-defensive-copy-code" type="tool" level="application" title="Defensive Matrix Initialization and Isolation">
+
+Complete the helper creating an independent `rows x cols` zero matrix without row aliasing.
+
+<CodeExercise
+  client:load
+  title="Independent 2D matrix allocation"
+  code={`def make_matrix(rows: int, cols: int) -> list[list[int]]:
+    if rows < 0 or cols < 0:
+        raise ValueError("Dimensions must be non-negative")
+    return [[0] * cols for _ in [!blank!](rows)]`}
+  answers={["range"]}
+  explanation="A list comprehension over range(rows) evaluates [0] * cols separately for each row, guaranteeing distinct inner list identities."
+/>
+
+<ExerciseSolution hint="Iterate rows times using range(rows) so [0] * cols executes separately per row.">
+
+Unlike `[[0] * cols] * rows`, iterating `for _ in range(rows)` allocates `rows` separate list objects so mutating `m[0][0]` leaves `m[1][0]` untouched.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-pass-by-object-ref" type="describe" level="application" title="Explain Python Call-by-Object-Reference Semantics">
+
+A misconception claims Python uses "pass-by-value for integers and pass-by-reference for lists." Refute this with one unified model (<Ref id="object-identity-vs-equality" />) and a 4-line example showing a function failing to replace a caller's list via `lst = [9, 9]`.
+
+<ExerciseSolution hint="Parameter binding always passes a reference to the argument object; only mutating the referenced object is visible to the caller, whereas rebinding the local parameter name is not.">
+
+**Solution:**
+
+Python uses one uniform mechanism—**call by object sharing**: the callee's parameter name is bound to the exact same object reference passed by the caller.
+```python
+def rebind(lst):
+    lst = [9, 9]  # rebinds local parameter only
+
+outer = [1, 2]
+rebind(outer)
+print(outer)      # prints [1, 2], NOT [9, 9]
+```
+Mutating `lst.append(3)` alters the shared list visible via `outer`; rebinding `lst = [9, 9]` changes only the local frame's binding, identically for both `int` and `list`.
+
+</ExerciseSolution>
+
+</Exercise>
+
+</ExerciseSet>
+
+## References & Further Reading
+
+* [Python 3 Language Reference: Data Model](https://docs.python.org/3/reference/datamodel.html) (PSF License).
+* Guttag, J. V. (2021). *Introduction to Computation and Programming Using Python* (3rd ed.), Ch. 5. MIT Press.
+* DeNero, J. [Composing Programs, §2.4: Mutable Data](https://composingprograms.com/pages/24-mutable-data.html).

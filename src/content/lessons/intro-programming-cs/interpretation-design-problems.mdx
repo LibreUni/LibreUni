@@ -1,0 +1,235 @@
+---
+title: "Problem Set: Interpretation, Program Design, and Capstone"
+course: intro-programming-cs
+kind: problems
+description: Synthesis problems spanning context-free grammars, recursive-descent parsing, closure-passing AST interpretation, free-variable scoping, and deep modular architecture.
+estimatedMinutes: 300
+covers:
+  - syntax-parsing-and-evaluation
+  - modular-design-and-capstone
+outcomes:
+  - Design unambiguous context-free grammars with explicit precedence and associativity
+  - Trace and extend recursive-descent parsers and lexically scoped AST evaluators
+  - Integrate free-variable extraction, cycle checking, and deep modular contracts across subsystems
+---
+import ProblemSet from '../../../components/ProblemSet.astro';
+import Problem from '../../../components/Problem.astro';
+import ExerciseSolution from '../../../components/ExerciseSolution.astro';
+import CodeExercise from '../../../components/CodeExercise';
+import Ref from '../../../components/Ref.astro';
+
+Synthesis and transfer problems integrating grammar design, recursive-descent parsing, metacircular evaluation, and modular software architecture.
+
+<ProblemSet>
+
+<Problem id="prob-ch5-unary-minus" type="construct" level="transfer" title="Adding Unary Negation to Stratified Arithmetic Grammars" covers={['syntax-parsing-and-evaluation']}>
+
+Extend <Ref id="cfg-ast-definition" /> and `parse_expr` to support prefix unary negation `-x` so `-3 * 4` parses as `('*', ('NEG', 3), 4) = -12` and `--5` evaluates to `5` while `2 ^ -3` vs `-2 ^ 2` behaves consistently. State where `unary()` sits relative to `term()` and `factor()`.
+
+<ExerciseSolution hint="Place unary() immediately above factor() (below term() so -3 * 4 negates 3 first; if exponentiation ^ is present, place unary() above or below power() intentionally).">
+
+**Solution:**
+
+Grammar tier: `factor -> '-' unary | NUM | IDENT | '(' expr ')'` (or `unary -> '-' unary | factor`), with `term` calling `unary`.
+```python
+def unary():
+    if peek() and peek()[0] == "-":
+        eat("-")
+        return ("NEG", unary())
+    return factor()
+```
+Calling `unary()` recursively handles `--5` cleanly as `('NEG', ('NEG', ('NUM', 5))) = 5`, while `-3 * 4` binds `-` tighter than `*` to yield `-12`.
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch5-dynamic-vs-lexical-eval" type="negate" level="transfer" title="Dynamic Scoping Bug in Eval–Apply" covers={['syntax-parsing-and-evaluation']}>
+
+Suppose `apply(closure, arg_val, caller_env)` extends `caller_env` instead of `closure.env` (<Ref id="eval-apply-mutual-recursion" />). Trace evaluating `let k = 10 in let add_k = fn x => x + k in let k = 99 in add_k(5)` under both rules and explain why dynamic scoping breaks modular abstraction.
+
+<ExerciseSolution hint="Compare {**closure.env, 'x': 5} against {**caller_env, 'x': 5}.">
+
+**Solution:**
+
+* **Lexical (`closure.env`):** `add_k` captured `{'k': 10}`, so `add_k(5)` evaluates in `{'k': 10, 'x': 5}` $\to$ **`15`**.
+* **Dynamic (`caller_env`):** At the call site `add_k(5)`, `caller_env` holds `{'k': 99}`, so `add_k(5)` evaluates in `{'k': 99, 'x': 5}` $\to$ **`104`**!
+Dynamic scoping breaks modular abstraction because renaming a local variable `k` inside a caller silently alters the behavior of imported functions.
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch5-lexer-tool" type="tool" level="application" title="Complete Tokenization of Multi-Character Identifiers and Arrows" covers={['syntax-parsing-and-evaluation']}>
+
+Complete the lexer branch scanning `=>` versus single `=` without misreading `=>` as `'='` followed by `'>'`.
+
+<CodeExercise
+  client:load
+  title="Maximal-munch multi-character operator scan"
+  code={`def scan_equals(src: str, i: int):
+    if src[i : i + 2] == "=>":
+        return ("ARROW", "=>"), i + [!blank!]
+    return ("=", "="), i + 1`}
+  answers={["2"]}
+  explanation="Checking the 2-character slice `src[i:i+2] == '=>'` first and advancing the cursor by 2 implements maximal munch cleanly."
+/>
+
+<ExerciseSolution hint="Advance index i past both characters of '=>'.">
+
+Returning `i + 2` consumes both `=` and `>` together; only when `src[i:i+2] != "=>"` does the lexer fall back to `("=" , "=")` and `i + 1`.
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch5-capstone-free-shadow" type="prove" level="synthesis" title="Correctness of Free-Variable Capture Under Nested Let Shadowing" challenge={true} covers={['syntax-parsing-and-evaluation', 'modular-design-and-capstone']}>
+
+Let `free_vars(e)` be defined structurally as:
+* `free_vars(Num) = ∅`, `free_vars(Var(x)) = {x}`
+* `free_vars(BinOp(op, l, r)) = free_vars(l) ∪ free_vars(r)`
+* `free_vars(Let(x, e1, e2)) = free_vars(e1) ∪ (free_vars(e2) \ {x})`
+* `free_vars(Fn(x, body)) = free_vars(body) \ {x}`
+
+Prove by structural induction that if every identifier $v \in \text{free\_vars}(e)$ is bound in `env`, then `eval(e, env)` never raises an unbound-identifier `NameError`.
+
+<ExerciseSolution hint="Induct on AST height: in Let(x, e1, e2), e1 runs under env and e2 runs under env extended with x.">
+
+**Proof:**
+
+* **Base cases:** `Num` accesses no variables. `Var(v)` looks up `v` in `env`; since `free_vars(Var(v)) = {v}`, `v` is bound in `env`.
+* **Inductive steps:**
+  - `BinOp`: `free_vars(l)` and `free_vars(r)` are subsets of `free_vars(e)`, so both sub-evaluations succeed by induction.
+  - `Let(x, e1, e2)`: `free_vars(e1) ⊆ free_vars(e)`, so `e1` evaluates safely in `env`. Extending `env` with `x` binds every element of `{x} ∪ (free_vars(e2) \ {x}) ⊇ free_vars(e2)`, so `e2` evaluates safely by induction.
+  - `Fn(x, body)`: returns a closure capturing `env` without evaluating `body` yet (and when invoked, `{x} ∪ free_vars(Fn)` covers `free_vars(body)`). ∎
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch5-capstone-cycle-recovery" type="construct" level="transfer" title="Report Exact Cycle Witness Path in Formula Sheets" covers={['modular-design-and-capstone']}>
+
+When `topo_tasks` detects an `ACTIVE` neighbor `v` while exploring `u`, raising `"Cycle detected"` omits which cells formed the loop. Extend DFS using a `parent` map so `CycleError` reports the exact circular path `[v, ..., u, v]`.
+
+<ExerciseSolution hint="Maintain parent[child] = u on tree edges; when u sees ACTIVE v, walk parent backwards from u until reaching v, then reverse and append v.">
+
+**Solution:**
+
+On tree edge `u -> w`, set `parent[w] = u`. When `u` encounters `ACTIVE` neighbor `v`:
+```python
+cycle = [v]
+cur = u
+while cur != v:
+    cycle.append(cur)
+    cur = parent[cur]
+cycle.append(v)
+cycle.reverse()
+raise ValueError("Circular dependency: " + " -> ".join(cycle))
+```
+This surfaces an actionable diagnostic such as `Circular dependency: A -> B -> C -> A` instead of a generic error.
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch5-lazy-vs-topo" type="describe" level="transfer" title="Demand-Driven Memoized Sheet Evaluation Versus Upfront Topological Sort" covers={['modular-design-and-capstone']}>
+
+Compare upfront `topo_order` evaluation against demand-driven `eval_cell(name, visiting, cache)` (where `visiting` tracks currently active cells and `cache` memoizes finished cell values). When does demand-driven evaluation perform strictly less work, and how does `visiting` prevent infinite recursion?
+
+<ExerciseSolution hint="What if a user queries only cell A1 in a 10,000-cell sheet where 9,900 cells are unrelated to A1?">
+
+**Solution:**
+
+* **Demand-driven advantage:** When evaluating a single target cell `A1` that depends on only $5$ out of $10{,}000$ cells, demand-driven `eval_cell` skips the $9{,}995$ unrelated cells entirely, whereas upfront `topo_order` parses and evaluates the entire sheet.
+* **Cycle safety:** Adding `name` to `visiting` on entry and removing it on exit mirrors the `ACTIVE` color in <Ref id="dag-cycle-theorem" />: if `eval_cell` reaches a cell already in `visiting`, it raises `CycleError` immediately in $O(1)$.
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch5-ast-compiler" type="construct" level="synthesis" title="Compile Arithmetic AST to Stack-Machine Bytecode" covers={['syntax-parsing-and-evaluation', 'modular-design-and-capstone']}>
+
+Write a recursive post-order compiler `compile_stack(ast) -> list[tuple]` emitting instructions `("PUSH", n)`, `("LOAD", name)`, `("ADD",)`, `("MUL",)` for a stack virtual machine, and execute `compile_stack` on `('+', ('NUM', 2), ('*', ('NUM', 3), ('VAR', 'x')))`.
+
+<ExerciseSolution hint="Post-order emission: emit left operand instructions, then right operand instructions, then the binary opcode.">
+
+**Solution:**
+
+```python
+def compile_stack(node):
+    tag = node[0]
+    if tag == "NUM":
+        return [("PUSH", node[1])]
+    if tag == "VAR":
+        return [("LOAD", node[1])]
+    op_map = {"+": "ADD", "-": "SUB", "*": "MUL", "/": "DIV"}
+    return compile_stack(node[1]) + compile_stack(node[2]) + [(op_map[tag],)]
+```
+Output on `2 + 3 * x`:
+`[('PUSH', 2), ('PUSH', 3), ('LOAD', 'x'), ('MUL',), ('ADD',)]`.
+Executing on a stack with `x = 5` pushes `2`, pushes `3`, pushes `5`, multiplies `3 * 5 = 15`, and adds `2 + 15 = 17`!
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch5-deep-interface" type="describe" level="application" title="Interface Evolution Without Breaking Callers" covers={['modular-design-and-capstone']}>
+
+Suppose `SheetEngine` initially evaluates formulas with plain Python `dict` environments and later switches to incremental dirty-cell invalidation (recomputing only descendants of modified cells). Explain using <Ref id="deep-module-contract" /> why keeping `set_formula(cell, expr)` and `get_value(cell)` as the public facade enables this upgrade with zero client changes.
+
+<ExerciseSolution hint="Clients never touch the dependency graph, AST cache, or evaluation schedule directly.">
+
+**Solution:**
+
+Because `set_formula(cell, expr)` and `get_value(cell)` conceal the AST store, reverse-dependency edges, and dirty-cell set behind a narrow facade (<Ref id="deep-module-contract" />), upgrading from full-sheet recomputation to incremental propagation changes only private methods inside `SheetEngine` while preserving every caller's observable output and error contract.
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch5-precedence-table" type="verify" level="recall" title="Stratify Precedence for Boolean and Comparison Operators" covers={['syntax-parsing-and-evaluation']}>
+
+Order the grammar nonterminals from **lowest** (loosest binding) to **highest** (tightest binding) precedence for an expression language supporting `+`, `*`, `==`, `and`, `or`, `not`, and `( expr )`, such that `a + 1 == b * 2 and not c` parses accurately.
+
+<ExerciseSolution hint="Tightest to loosest: primary -> unary 'not' -> '*' -> '+' -> '==' -> 'and' -> 'or'.">
+
+**Solution:**
+
+From lowest (outermost) to highest (innermost) precedence:
+1. `or_expr` (`or`)
+2. `and_expr` (`and`)
+3. `cmp_expr` (`==`, `<`, `>`)
+4. `add_expr` (`+`, `-`)
+5. `mul_expr` (`*`, `/`)
+6. `not_expr` (`not`)
+7. `primary` (`NUM`, `IDENT`, `( expr )`)
+
+Thus `a + 1 == b * 2 and not c` parses unambiguously as `(and (== (+ a 1) (* b 2)) (not c))`.
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch5-dangling-else" type="negate" level="transfer" title="Ambiguity in Unbracketed If-Then-Else Grammars" covers={['syntax-parsing-and-evaluation']}>
+
+Show two distinct parse trees for `if c1 then if c2 then s1 else s2` under the unbracketed rule `Stmt -> 'if' Expr 'then' Stmt | 'if' Expr 'then' Stmt 'else' Stmt | Atom`, and explain how requiring explicit `end` delimiters or matching `else` to the nearest `if` resolves the ambiguity.
+
+<ExerciseSolution hint="The single 'else s2' clause can attach either to the inner 'if c2' or the outer 'if c1'.">
+
+**Solution:**
+
+* **Tree 1 (nearest-if binding):** `if c1 then (if c2 then s1 else s2)` — when `c1` is false, nothing runs.
+* **Tree 2 (outer-if binding):** `if c1 then (if c2 then s1) else s2` — when `c1` is false, `s2` runs!
+Standard grammars resolve this classic "dangling else" ambiguity either by requiring explicit `else`/block delimiters (`{ ... }` or Python indentation) or specifying nearest-`if` attachment in the recursive-descent parser.
+
+</ExerciseSolution>
+
+</Problem>
+
+</ProblemSet>
+
+## References & Further Reading
+
+* Abelson, H., & Sussman, G. J. (1996). *Structure and Interpretation of Computer Programs* (2nd ed.), §4.1. MIT Press.
+* Nystrom, R. (2021). *Crafting Interpreters*, Ch. 4–8. Genever Benning.
+* Ousterhout, J. (2018). *A Philosophy of Software Design*, Ch. 4. Yaknyam Press.

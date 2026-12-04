@@ -1,0 +1,256 @@
+---
+title: "Problem Set: Abstraction, Recursion, and Scope"
+course: intro-programming-cs
+kind: problems
+description: Synthesis proofs, environment-frame traces, structural induction derivations, memoization refactors, and higher-order combinator problems spanning Chapter 2.
+estimatedMinutes: 600
+covers:
+  - functions-and-lexical-scope
+  - recursion-and-induction
+  - procedural-abstraction-lab
+outcomes:
+  - Trace arbitrary lexical closure chains and diagnose late-binding and dynamic-scoping divergences
+  - Prove structural and strong induction theorems for recursive algorithms and combinatorial recurrences
+  - Build higher-order memoization and numerical fixed-point combinators combining closures and recursion
+---
+import ProblemSet from '../../../components/ProblemSet.astro';
+import Problem from '../../../components/Problem.astro';
+import ExerciseSolution from '../../../components/ExerciseSolution.astro';
+import CodeExercise from '../../../components/CodeExercise';
+import Ref from '../../../components/Ref.astro';
+
+Synthesis and transfer problems integrating lexical environment frames, recursive induction, memoization, and procedural abstraction.
+
+<ProblemSet>
+
+<Problem id="prob-ch2-env-accumulator" type="verify" level="application" title="Dual Independent Closure Frames" covers={['functions-and-lexical-scope']}>
+
+Trace the frames allocated by executing:
+```python
+def make_bank(initial):
+    bal = initial
+    def withdraw(amt):
+        nonlocal bal
+        if amt > bal:
+            return "insufficient"
+        bal -= amt
+        return bal
+    return withdraw
+
+w1 = make_bank(100)
+w2 = make_bank(40)
+print(w1(30), w2(30), w1(80), w2(10))
+```
+Explain using <Ref id="environment-frame-definition" /> why `w1(80)` returns `"insufficient"` while `w2(10)` returns `0`.
+
+<ExerciseSolution hint="Each invocation of make_bank(initial) allocates a separate enclosing frame f1 or f2.">
+
+**Solution:**
+
+Calling `make_bank(100)` allocates frame `f1` with `bal = 100`, and `w1`'s parent pointer references `f1`. Calling `make_bank(40)` allocates a **distinct** frame `f2` with `bal = 40`, and `w2`'s parent pointer references `f2`.
+1. `w1(30)` decrements `f1.bal` to `70` and returns `70`.
+2. `w2(30)` decrements `f2.bal` to `10` and returns `10`.
+3. `w1(80)` sees `80 > 70` in `f1`, leaves `f1.bal = 70`, and returns `"insufficient"`.
+4. `w2(10)` decrements `f2.bal` to `0` and returns `0`.
+
+Printed output: `70 10 insufficient 0`.
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch2-tower-hanoi" type="prove" level="synthesis" title="Tower of Hanoi Exact Move Count by Induction" covers={['recursion-and-induction']}>
+
+Let $M(n)$ be the number of disk moves executed by the standard recursive Tower of Hanoi procedure moving $n \ge 1$ disks from peg A to peg C via auxiliary peg B (`move(n-1, A, B, C)`, move disk `n`, `move(n-1, B, C, A)`), with $M(0) = 0$. Prove by induction via <Ref id="recursive-correctness-principle" /> that $M(n) = 2^n - 1$ for all $n \ge 0$, and prove no algorithm obeying the rules can use fewer moves.
+
+<ExerciseSolution hint="For optimality, show that before the largest disk n can move from A to C, all n-1 smaller disks must sit on B, forcing at least M(n-1) moves before and M(n-1) moves after.">
+
+**Proof:**
+
+1. **Exact count:** Base case $M(0) = 0 = 2^0 - 1$. For $n \ge 1$, the recurrence $M(n) = 2 M(n - 1) + 1$ with inductive hypothesis $M(n - 1) = 2^{n-1} - 1$ gives:
+$$M(n) = 2(2^{n-1} - 1) + 1 = 2^n - 1.$$
+2. **Optimality lower bound:** Disk $n$ cannot move until disks $1..n-1$ are absent from both the source peg and the target peg, forcing all $n-1$ smaller disks onto the single auxiliary peg B (requiring at least $M(n-1)$ moves). After moving disk $n$ at least once, all $n-1$ disks must travel from B to C (requiring at least $M(n-1)$ additional moves). Thus $M_{\min}(n) \ge 2 M_{\min}(n - 1) + 1 = 2^n - 1$. ∎
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch2-memo-closure-tool" type="tool" level="transfer" title="Closure-Backed Recursive Memoizer" covers={['functions-and-lexical-scope', 'recursion-and-induction', 'procedural-abstraction-lab']}>
+
+Complete the higher-order `memoize` wrapper and verify it collapses `fib(35)` from exponential time to linear time by storing a dictionary in the wrapper's lexical frame.
+
+<CodeExercise
+  client:load
+  title="Complete closure-based memoizer"
+  code={`def memoize(fn):
+    cache = {}
+    def wrapper(*args):
+        if args not in cache:
+            cache[args] = [!blank!](*args)
+        return cache[args]
+    return wrapper`}
+  answers={["fn"]}
+  explanation="On a cache miss, `wrapper` calls the captured original function `fn(*args)` and stores the return value in the private `cache` dictionary."
+/>
+
+<ExerciseSolution hint="Invoke the closed-over function `fn` with unpacked arguments `*args`.">
+
+Notice that when `@memoize` decorates `def fib(n): ...`, recursive calls inside `fib` look up the global name `fib`, which now points to `wrapper`—so every recursive call automatically consults `cache`!
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch2-repeated-apply" type="construct" level="transfer" title="Logarithmic Repeated Application Combinator" covers={['recursion-and-induction', 'procedural-abstraction-lab']}>
+
+Write a recursive higher-order function `repeated(f, n)` returning a function applying `f` to `x` exactly $n \ge 0$ times ($f^n(x)$), using at most $O(\log n)$ `compose` calls rather than $O(n)$ calls.
+
+<ExerciseSolution hint="Use repeated squaring: if n is even, compose(half, half) where half = repeated(f, n // 2); if n is odd, compose(f, repeated(f, n - 1)).">
+
+**Solution:**
+
+```python
+def compose(f, g):
+    return lambda x: f(g(x))
+
+def repeated(f, n):
+    if n < 0:
+        raise ValueError("n must be non-negative")
+    if n == 0:
+        return lambda x: x
+    if n % 2 == 0:
+        half = repeated(f, n // 2)
+        return compose(half, half)
+    return compose(f, repeated(f, n - 1))
+```
+For $n = 2^k$, depth is $k = \log_2 n$. Caution: calling `repeated(inc, 1024)(0)` constructs a chain of $1024$ nested closures, which exceeds Python's default recursion depth if invoked without care, illustrating why CPython stack limits affect deep closure compositions too.
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch2-late-binding-debug" type="negate" level="application" title="Counterexample: Shared Loop Frame Across Decorated Handlers" covers={['functions-and-lexical-scope', 'procedural-abstraction-lab']}>
+
+An application registers route handlers in a loop:
+```python
+routes = {}
+for code in (200, 404, 500):
+    routes[code] = lambda: f"status={code}"
+```
+Determine what `[routes[c]() for c in (200, 404, 500)]` returns and prove why using <Ref id="lexical-closure-invariant" />.
+
+<ExerciseSolution hint="Check whether `code` is copied per iteration or mutated in place inside the single enclosing frame.">
+
+**Solution:**
+
+The expression returns `['status=500', 'status=500', 'status=500']`. Because `for code in ...` rebinds the **same** variable `code` inside the enclosing frame on each iteration, <Ref id="lexical-closure-invariant" />'s non-rebinding hypothesis is violated: all three lambdas point to the same frame where `code` ends at `500`. Binding `lambda c=code: f"status={c}"` or wrapping in a factory `make_handler(code)` restores distinct immutable frame bindings.
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch2-y-combinator" type="invented-definition" level="synthesis" title="Self-Application Recursion Without Naming (Z Combinator)" challenge={true} covers={['functions-and-lexical-scope', 'recursion-and-induction']}>
+
+In an anonymous expression language where `def` recursion by self-name is unavailable, define the strict applicative-order fixed-point combinator:
+$$Z = \lambda f.\ (\lambda x.\ f(\lambda v.\ x(x)(v)))\ (\lambda x.\ f(\lambda v.\ x(x)(v))).$$
+Implement `Z` in Python using only `lambda`, apply it to `fact_step = lambda rec: lambda n: 1 if n == 0 else n * rec(n - 1)`, and explain why removing the inner `lambda v: ...` wrapper causes infinite recursion in Python.
+
+<ExerciseSolution hint="Python uses eager (applicative-order) evaluation, so evaluating x(x) immediately without wrapping it inside lambda v: ... expands forever.">
+
+**Solution:**
+
+```python
+Z = lambda f: (lambda x: f(lambda v: x(x)(v)))(lambda x: f(lambda v: x(x)(v)))
+fact = Z(lambda rec: lambda n: 1 if n == 0 else n * rec(n - 1))
+print(fact(5))  # 120
+```
+**Why `lambda v: ...` (eta-expansion) is mandatory:** Python evaluates function arguments *eagerly* before entering `f`. Without `lambda v:`, `f(x(x))` evaluates `x(x)` immediately, which calls `f(x(x))` again unconditionally, overflowing the stack before reaching `n == 0`. Wrapping `x(x)(v)` inside `lambda v:` defers self-application until `rec(n - 1)` is actually called! ∎
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch2-tree-diameter" type="prove" level="transfer" title="Structural Induction on Binary Tree Leaf Count" covers={['recursion-and-induction']}>
+
+Let a **full binary tree** be either a single leaf `Leaf` or an internal node `Node(left, right)` having exactly two non-empty subtrees. Prove by structural induction that if a full binary tree has $I$ internal nodes and $L$ leaves, then $L = I + 1$.
+
+<ExerciseSolution hint="Check base case (Leaf: I=0, L=1) and combine left and right subtrees at Node(left, right).">
+
+**Proof:**
+
+* **Base case (`Leaf`):** $I = 0$ internal nodes and $L = 1$ leaf. Indeed $1 = 0 + 1$.
+* **Inductive step (`Node(left, right)`):** By structural induction on the strictly smaller subtrees, $L_{\text{left}} = I_{\text{left}} + 1$ and $L_{\text{right}} = I_{\text{right}} + 1$. The combined tree has $I = 1 + I_{\text{left}} + I_{\text{right}}$ internal nodes and $L = L_{\text{left}} + L_{\text{right}}$ leaves:
+$$L = (I_{\text{left}} + 1) + (I_{\text{right}} + 1) = (1 + I_{\text{left}} + I_{\text{right}}) + 1 = I + 1.$$ ∎
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch2-fixed-point-oscillation" type="describe" level="application" title="Convergence Failure Without Average Damping" covers={['procedural-abstraction-lab']}>
+
+Trace the first 5 iterates of <Ref id="fixed-point-abstraction" /> on $f(x) = \frac{16}{x}$ starting from $x_0 = 2.0$, and compare against applying `average_damp(f)` starting from $x_0 = 2.0$.
+
+<ExerciseSolution hint="Compute f(2), f(f(2)) directly versus 0.5 * (x + 16 / x).">
+
+**Solution:**
+
+* **Undamped $f(x) = 16/x$:** $x_0 = 2.0, x_1 = 8.0, x_2 = 2.0, x_3 = 8.0, x_4 = 2.0, x_5 = 8.0$. It enters a 2-cycle and raises `RuntimeError` at `max_steps`.
+* **Average-damped $g(x) = \frac{1}{2}(x + 16/x)$:** $x_0 = 2.0 \to x_1 = 5.0 \to x_2 = 4.1 \to x_3 = 4.0012195 \to x_4 = 4.000000186 \to x_5 = 4.0$, converging quadratically to $\sqrt{16} = 4$.
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch2-smooth-combinator" type="construct" level="transfer" title="Numerical Smoothing Operator Composition" covers={['functions-and-lexical-scope', 'procedural-abstraction-lab']}>
+
+Implement `smooth(f, dx=1e-4)` returning the local average $\frac{f(x - dx) + f(x) + f(x + dx)}{3}$, and show how `repeated(smooth, n)(f)` constructs an $n$-fold smoothed function without mutating `f`.
+
+<ExerciseSolution hint="smooth takes a function f and returns a new closure capturing f and dx.">
+
+**Solution:**
+
+```python
+def smooth(f, dx=1e-4):
+    return lambda x: (f(x - dx) + f(x) + f(x + dx)) / 3.0
+```
+Applying `repeated(smooth, n)(f)` chains $n$ lexical closures, each sampling three points of the previous layer's function purely via parameter capture.
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch2-memo-tree-dp" type="construct" level="synthesis" title="Memoized Subset-Sum Decision Procedure" covers={['recursion-and-induction', 'procedural-abstraction-lab']}>
+
+Given positive integers `nums` and target `T`, naive recursion `can_sum(i, rem)` checking `can_sum(i + 1, rem) or can_sum(i + 1, rem - nums[i])` runs in $O(2^n)$ calls. Write a memoized implementation bounding work to $O(n \cdot T)$ and state the hashable cache key.
+
+<ExerciseSolution hint="Use tuple (i, rem) as the dictionary key since index i and remaining sum rem uniquely identify the subproblem.">
+
+**Solution:**
+
+```python
+def subset_sum(nums, target):
+    memo = {}
+    def solve(i, rem):
+        if rem == 0:
+            return True
+        if rem < 0 or i == len(nums):
+            return False
+        key = (i, rem)
+        if key not in memo:
+            memo[key] = solve(i + 1, rem) or solve(i + 1, rem - nums[i])
+        return memo[key]
+    return solve(0, target)
+```
+There are at most $n \cdot (T + 1)$ distinct `(i, rem)` pairs with $0 \le i < n$ and $1 \le \text{rem} \le T$, and each key is evaluated at most once.
+
+</ExerciseSolution>
+
+</Problem>
+
+</ProblemSet>
+
+## References & Further Reading
+
+* Abelson, H., & Sussman, G. J. (1996). *Structure and Interpretation of Computer Programs* (2nd ed.), Ch. 1, §3.2. MIT Press.
+* DeNero, J. [Composing Programs, Ch. 1](https://composingprograms.com/).
+* Lehman, E., Leighton, F. T., & Meyer, A. R. (2015). *Mathematics for Computer Science (MIT 6.042J)*, Ch. 5.

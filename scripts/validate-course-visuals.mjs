@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { loadCourseStructure } from '../src/lib/courseStructure.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const activeCourses = ['calculus-intro', 'computer-architecture', 'operating-systems', 'database-systems'];
+const activeCourses = ['calculus-intro', 'computer-architecture', 'operating-systems', 'database-systems', 'intro-programming-cs'];
 const failures = [];
 const componentNames = new Set([
   'Quiz',

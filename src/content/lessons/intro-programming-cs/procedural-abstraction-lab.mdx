@@ -1,0 +1,280 @@
+---
+title: "Lab: Procedural Abstraction and Higher-Order Pipelines"
+kind: lab
+course: intro-programming-cs
+description: Constructive lab building higher-order combinators, currying, memoization wrappers, numerical fixed-point iteration, and verified functional pipelines.
+estimatedMinutes: 480
+prerequisites:
+  - Lexical scoping and closure parent pointers
+  - Inductive recursion and base-case reasoning
+outcomes:
+  - Build higher-order combinators (compose, pipeline, memoize, curry) with preserved contracts
+  - Implement generalized numerical fixed-point iteration and Newton-Raphson square roots via function arguments
+  - Verify closure-based combinators against edge cases including empty pipelines and single-argument bounds
+assessment: Implement and verify a composable pipeline and numerical fixed-point solver where functions parameterize both convergence criteria and step transformations.
+omissions:
+  - Monadic error propagation and category-theoretic Kleisli composition belong to Functional Programming.
+  - Lazy infinite streams (`itertools`) with coroutine backpressure belong to Concurrent Systems.
+---
+import MathStatement from '../../../components/MathStatement.astro';
+import Ref from '../../../components/Ref.astro';
+import Quiz from '../../../components/Quiz';
+import CodeRunner from '../../../components/CodeRunner';
+import CodeExercise from '../../../components/CodeExercise';
+import CaseStudy from '../../../components/CaseStudy';
+import PlantUML from '../../../components/PlantUML.astro';
+import ExerciseSet from '../../../components/ExerciseSet.astro';
+import Exercise from '../../../components/Exercise.astro';
+import ExerciseSolution from '../../../components/ExerciseSolution.astro';
+
+Repeating nearly identical `while` loops for square roots, cube roots, and financial interest roots couples numerical iteration logic directly to each specific equation. **Procedural abstraction** separates *how* a computation iterates from *what* transformation it applies, passing functions as arguments to build reusable higher-order engines.
+
+## Parameterizing Computation With Higher-Order Functions
+
+Instead of copying convergence loops across mathematical problems, capture the general pattern of iterating $x_{k+1} = f(x_k)$ until $|f(x_k) - x_k| < \text{tol}$ in a single higher-order operator.
+
+{/* Source tracking: Higher-order fixed-point abstraction synthesized from Abelson & Sussman, SICP Ch. 1.3, and DeNero, Composing Programs Ch. 1.6. */}
+
+<MathStatement id="fixed-point-abstraction" kind="definition" title="Higher-Order Fixed-Point Operator">
+
+Given continuous $f: \mathbb{R} \to \mathbb{R}$, guess $x_0$, tolerance $\varepsilon > 0$, and cap $M \in \mathbb{N}$, the **bounded fixed-point operator** iterates $x_{k+1} = f(x_k)$ until $|x_{k+1} - x_k| < \varepsilon$, or raises <code>RuntimeError</code> at step $M$.
+
+</MathStatement>
+
+**Worked Example 1 (Square roots and golden ratio from one engine).**
+* For $\sqrt{a}$ ($a > 0$), Heron's average damping uses $f(x) = \frac{1}{2}(x + a / x)$. At a fixed point $x = f(x)$, $2x = x + a/x \implies x^2 = a$.
+* For the golden ratio $\varphi$, $f(x) = 1 + 1/x$. At a fixed point, $x = 1 + 1/x \implies x^2 - x - 1 = 0 \implies x = \frac{1 + \sqrt{5}}{2}$.
+
+**Counterexample (Undamped oscillation without fixed-point convergence).** Attempting `fixed_point(lambda x: a / x, 1.0)` without average damping bounces endlessly between $1.0$ and $a$: $f(1) = a$, $f(a) = 1$. The step cap $M$ prevents an infinite loop and surfaces the divergence explicitly as `RuntimeError`.
+
+<PlantUML code={`@startuml
+skinparam shadowing false
+participant "Caller" as C #EEF2FF
+participant "pipeline(f1, f2, f3)" as P #DCFCE7
+participant "f1: strip" as F1 #FEF3C7
+participant "f2: lower" as F2 #FEF3C7
+participant "f3: normalize" as F3 #FEF3C7
+C -> P : "call('  User-ID  ')"
+P -> F1 : "'  User-ID  '"
+F1 --> P : "'User-ID'"
+P -> F2 : "'User-ID'"
+F2 --> P : "'user-id'"
+P -> F3 : "'user-id'"
+F3 --> P : "'user_id'"
+P --> C : "'user_id'"
+@enduml`} />
+
+## Function Composition and Custom Decorators
+
+A **decorator** in Python is syntactic sugar for passing a function `fn` into a higher-order wrapper `wrap(fn)` that returns a new closure augmenting `fn`'s behavior without editing its source code.
+
+<CodeRunner
+  client:load
+  title="Build and test compose and pipeline combinators"
+  language="python"
+  code={`def compose(f, g):
+    return lambda x: f(g(x))
+
+def pipeline(*fns):
+    def run(x):
+        val = x
+        for fn in fns:
+            val = fn(val)
+        return val
+    return run
+
+clean_and_parse = pipeline(str.strip, str.lower, lambda s: s.replace("-", "_"))
+print(clean_and_parse("  User-Session-ID  "))
+f_then_g = compose(lambda x: x * 2, lambda x: x + 3)
+print("compose(2x, x+3)(4) =", f_then_g(4))`}
+  output={`user_session_id
+compose(2x, x+3)(4) = 14`}
+/>
+
+**Worked Example 2 (Building a transparent call-counting memoize decorator).**
+```python
+def memoize(fn):
+    cache = {}
+    def wrapped(*args):
+        if args not in cache:
+            cache[args] = fn(*args)
+        return cache[args]
+    wrapped.cache = cache
+    return wrapped
+```
+Notice how `wrapped` retains a reference to `cache` via its lexical environment (<Ref id="environment-frame-definition" />), isolating separate caches for each decorated function!
+
+<Quiz
+  client:load
+  title="Higher-order composition and decorator behavior"
+  question="Evaluate the following statements about `compose`, `pipeline`, and decorator closures."
+  options={[
+    { id: '1', text: 'In `compose(f, g)(x)`, `g(x)` executes first and its return value becomes the input to `f`.', isCorrect: true },
+    { id: '2', text: 'A decorator `@dec` on `def f(): ...` rebinds the name `f` to `dec(f)`.', isCorrect: true },
+    { id: '3', text: 'An empty `pipeline()` raises `TypeError` instead of acting as the identity function `x -> x`.', isCorrect: false },
+    { id: '4', text: 'All functions decorated by `memoize` share one global dictionary unless `global cache` is omitted.', isCorrect: false }
+  ]}
+  explanation="Mathematical composition `(f o g)(x) = f(g(x))` applies `g` first. Decorating `f` binds `f = dec(f)`. In `pipeline()`, the loop runs zero times and returns `x` (the identity function), and each `memoize(fn)` call creates its own local `cache = {}` frame."
+/>
+
+<CodeExercise
+  client:load
+  title="Implement bounded fixed-point iteration"
+  code={`def fixed_point(f, guess, tol=1e-10, max_steps=1000):
+    x = guess
+    for _ in range(max_steps):
+        nxt = f(x)
+        if abs(nxt - x) < [!blank!]:
+            return nxt
+        x = nxt
+    raise RuntimeError("Fixed-point iteration did not converge")`}
+  answers={["tol"]}
+  explanation="The stopping criterion tests whether consecutive iterates differ by strictly less than `tol` before updating `x = nxt`."
+/>
+
+<CaseStudy
+  client:load
+  title="Selecting between positional decorators and explicit configuration wrappers"
+  scenario="A data-processing library needs retry behavior with configurable `max_attempts` and `delay`. One proposal hardcodes `max_attempts = 3` inside a zero-argument decorator; another writes a decorator factory `retry(max_attempts=3)` returning the actual decorator."
+  question="Which higher-order signature preserves closure isolation while supporting caller-specified retry policies?"
+  options={[
+    { id: '1', text: 'Use a three-level closure `retry(max_attempts) -> decorator(fn) -> wrapper(*args, **kwargs)` so each decorated function captures its own bound.', isCorrect: true },
+    { id: '2', text: 'Store `max_attempts` in a module-level global variable mutated before each function call.', isCorrect: false },
+    { id: '3', text: 'Require every function body to reimplement its own `for attempt in range(...)` retry loop.', isCorrect: false },
+    { id: '4', text: 'Pass `max_attempts` as a mandatory extra positional parameter to every business function.', isCorrect: false }
+  ]}
+  explanation="A decorator factory isolates configuration inside an enclosing lexical frame without polluting business-function signatures or introducing global mutable state."
+/>
+
+## Deliberate Omissions
+
+* **Variadic keyword preservation (`functools.wraps`):** Metadata copying (`__name__`, `__doc__`) is noted as standard library hygiene and omitted from minimal combinator derivations.
+* **Automatic differentiation (`autograd`) over higher-order graphs:** Dual-number forward/reverse differentiation belongs to Numerical Optimization.
+
+## Exercises
+
+<ExerciseSet>
+
+<Exercise id="ex-currying-transform" type="construct" level="application" title="Currying and Uncurrying Operators">
+
+Write `curry2(fn)` converting a two-argument function `fn(a, b)` into `curry2(fn)(a)(b)`, and `uncurry2(cfn)` converting it back.
+
+<ExerciseSolution hint="curry2(fn) returns lambda a: lambda b: fn(a, b).">
+
+**Solution:**
+
+```python
+def curry2(fn):
+    return lambda a: (lambda b: fn(a, b))
+
+def uncurry2(cfn):
+    return lambda a, b: cfn(a)(b)
+```
+Testing on `pow`: `curry2(pow)(2)(10) == 1024` and `uncurry2(curry2(pow))(2, 10) == 1024`.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-average-damp-wrapper" type="formalise" level="transfer" title="Average-Damping Higher-Order Combinator">
+
+Implement `average_damp(f)` returning `lambda x: 0.5 * (x + f(x))`, and express `sqrt_approx(a)` in one line using <Ref id="fixed-point-abstraction" /> and `average_damp`.
+
+<ExerciseSolution hint="Apply fixed_point to average_damp(lambda x: a / x) starting at 1.0 (guarding a > 0).">
+
+**Solution:**
+
+```python
+def average_damp(f):
+    return lambda x: 0.5 * (x + f(x))
+
+def sqrt_approx(a):
+    if a < 0:
+        raise ValueError("a must be non-negative")
+    if a == 0:
+        return 0.0
+    return fixed_point(average_damp(lambda x: a / x), 1.0)
+```
+Average damping stabilizes the oscillating hyperbola $x \mapsto a/x$ into a contractive map whose unique positive fixed point is $\sqrt{a}$.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-compose-associativity" type="prove" level="transfer" title="Associativity of Function Composition">
+
+Prove that `compose(f, compose(g, h))(x) == compose(compose(f, g), h)(x)` for all pure functions $f, g, h$ and domain values $x$.
+
+<ExerciseSolution hint="Expand both sides using compose(u, v)(z) = u(v(z)).">
+
+**Proof:**
+
+Left-hand side:
+$$\text{compose}(f, \text{compose}(g, h))(x) = f(\text{compose}(g, h)(x)) = f(g(h(x))).$$
+Right-hand side:
+$$\text{compose}(\text{compose}(f, g), h)(x) = \text{compose}(f, g)(h(x)) = f(g(h(x))).$$
+Because both reduce to $f(g(h(x)))$ and the functions are pure, composition is strictly associative. ∎
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-contract-decorator" type="tool" level="application" title="Precondition-Checking Decorator">
+
+Complete the decorator factory `require_positive_args` that verifies every positional argument is strictly positive before calling `fn`.
+
+<CodeExercise
+  client:load
+  title="Higher-order contract guard"
+  code={`def require_positive_args(fn):
+    def wrapper(*args):
+        if any(x <= 0 for x in args):
+            raise ValueError("All arguments must be positive")
+        return [!blank!](*args)
+    return wrapper`}
+  answers={["fn"]}
+  explanation="After validating the precondition on `args`, the wrapper delegates execution by forwarding `*args` to the wrapped function `fn`."
+/>
+
+<ExerciseSolution hint="Unpack args into the original wrapped callable.">
+
+Returning `fn(*args)` preserves any return value from `fn` while enforcing the precondition centrally across every decorated call site.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-newton-combinator" type="construct" level="synthesis" title="Derivative-Driven Newton Step Combinator" challenge={true}>
+
+Using a finite-difference derivative `deriv(g, dx=1e-6)` returning `lambda x: (g(x + dx) - g(x)) / dx`, build `newton_step(g)` returning `lambda x: x - g(x) / deriv(g)(x)`, and show how `fixed_point(newton_step(lambda x: x**3 - 27), 2.0)` finds $\sqrt[3]{27} = 3$.
+
+<ExerciseSolution hint="Guard against zero derivative to avoid ZeroDivisionError when g'(x) == 0.">
+
+**Solution:**
+
+```python
+def deriv(g, dx=1e-6):
+    return lambda x: (g(x + dx) - g(x)) / dx
+
+def newton_step(g):
+    dg = deriv(g)
+    def step(x):
+        slope = dg(x)
+        if abs(slope) < 1e-14:
+            raise ZeroDivisionError("Zero derivative encountered")
+        return x - g(x) / slope
+    return step
+```
+At a fixed point $x = x - g(x) / g'(x)$, $g(x) = 0$. For $g(x) = x^3 - 27$ from $x_0 = 2.0$, quadratic convergence reaches $3.0$ within $10^{-10}$ in under 8 steps.
+
+</ExerciseSolution>
+
+</Exercise>
+
+</ExerciseSet>
+
+## References & Further Reading
+
+* Abelson, H., & Sussman, G. J. (1996). *Structure and Interpretation of Computer Programs* (2nd ed.), §1.3. MIT Press.
+* DeNero, J. [Composing Programs, §1.6: Higher-Order Functions](https://composingprograms.com/pages/16-higher-order-functions.html).
+* [Python 3 Documentation: Functional Programming Modules (`functools`)](https://docs.python.org/3/library/functools.html).

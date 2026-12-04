@@ -1,0 +1,324 @@
+---
+title: Recursion, Structural Induction, and Memoization
+kind: lesson
+course: intro-programming-cs
+description: Base cases, recursive decomposition, proving recursive correctness via mathematical and structural induction, tail calls, and collapsing exponential call trees with memoization.
+estimatedMinutes: 480
+prerequisites:
+  - Environment frames and local function invocation
+  - Mathematical induction over non-negative integers
+outcomes:
+  - Formulate recursive algorithms with explicit base cases and strictly smaller subproblems
+  - Prove partial correctness and termination of recursive functions by induction
+  - Distinguish overlapping subproblem call trees from linear recursion and apply memoization to collapse exponential cost
+assessment: Prove correctness of a recursive divide-and-conquer function by strong induction and convert an exponential overlapping-subproblem recursion into a memoized linear-time solution.
+omissions:
+  - Mutual tail-call elimination in compiled functional languages (Scheme/OCaml) is noted conceptually; CPython does not optimize tail calls.
+  - Bottom-up 2D dynamic programming tables for sequence alignment belong to Algorithms.
+---
+import MathStatement from '../../../components/MathStatement.astro';
+import MathProof from '../../../components/MathProof.astro';
+import Ref from '../../../components/Ref.astro';
+import Quiz from '../../../components/Quiz';
+import CodeRunner from '../../../components/CodeRunner';
+import CodeExercise from '../../../components/CodeExercise';
+import FillInExercise from '../../../components/FillInExercise';
+import CaseStudy from '../../../components/CaseStudy';
+import PlantUML from '../../../components/PlantUML.astro';
+import ExerciseSet from '../../../components/ExerciseSet.astro';
+import Exercise from '../../../components/Exercise.astro';
+import ExerciseSolution from '../../../components/ExerciseSolution.astro';
+import RecursionTreePlayground from '../../../components/playgrounds/RecursionTreePlayground';
+
+Computing the Fibonacci number $F(40)$ via the textbook definition `fib(n - 1) + fib(n - 2)` executes over $3.3 \times 10^8$ function calls, even though there are only $41$ distinct integers from $0$ to $40$. Meanwhile, forgetting a single base case or shrinking an argument incorrectly overflows the call stack in milliseconds. Recursion is not magic—it is **mathematical induction turned into executable structure**, and understanding its call geometry separates elegant $O(\log n)$ or $O(n)$ algorithms from accidental exponential blowups.
+
+## Anatomy of Recursion and Inductive Proofs
+
+Every sound recursive function rests on the exact dual of proof by induction: a **base case** handled directly without recursion, and a **recursive step** that reduces every non-base input strictly closer to a base case along a well-founded measure.
+
+{/* Source tracking: Recursive induction duality synthesized from Abelson & Sussman, SICP Ch. 1.2, and Lehman, Leighton, Meyer, MIT 6.042J Ch. 5. */}
+
+<MathStatement id="recursive-correctness-principle" kind="theorem" title="Recursive Correctness by Well-Founded Induction" proofId="recursive-correctness-proof">
+
+Let $f$ be a recursive function defined on a well-founded domain $(D, \prec)$ (no infinite strictly descending chains $x_0 \succ x_1 \succ \dots$), and let $P(x)$ be a specification predicate. Suppose:
+1. **Base cases:** For every minimal element $b \in D$, $f(b)$ terminates and satisfies $P(b)$.
+2. **Inductive step:** For every non-minimal $x \in D$, every recursive call made by $f(x)$ uses an argument $y \prec x$, and assuming $f(y)$ terminates and satisfies $P(y)$ for all $y \prec x$, $f(x)$ terminates and satisfies $P(x)$.
+
+Then $f(x)$ terminates and satisfies $P(x)$ for **every** $x \in D$.
+
+</MathStatement>
+
+<MathProof id="recursive-correctness-proof" for="recursive-correctness-principle" collapsible>
+
+Suppose for contradiction that the set $B = \{x \in D : f(x) \text{ fails to terminate or violates } P(x)\}$ is non-empty. Because $(D, \prec)$ is well-founded, $B$ contains a $\prec$-minimal element $x^* \in B$. By condition (1), $x^*$ cannot be a minimal element of $D$. Thus every recursive call $f(y)$ invoked by $f(x^*)$ satisfies $y \prec x^*$; by minimality of $x^*$ in $B$, $y \notin B$, so every $f(y)$ terminates and satisfies $P(y)$. By condition (2), $f(x^*)$ must then terminate and satisfy $P(x^*)$, contradicting $x^* \in B$. Hence $B = \emptyset$. ∎
+
+</MathProof>
+
+**Worked Example 1 (Proving recursive fast exponentiation $O(\log n)$).** Define:
+```python
+def fast_pow(a, n):
+    if n == 0:
+        return 1
+    half = fast_pow(a, n // 2)
+    return half * half if n % 2 == 0 else a * half * half
+```
+Prove $P(n)$: for all integers $n \ge 0$, `fast_pow(a, n) == a**n`.
+* **Base case ($n = 0$):** Returns `1 == a**0`.
+* **Strong inductive step ($n \ge 1$):** Here $y = \lfloor n / 2 \rfloor < n$ is strictly smaller and $\ge 0$. By strong induction, `half == a**(n // 2)`.
+  - If $n = 2k$, `half * half == (a**k)**2 = a**(2k) = a**n`.
+  - If $n = 2k + 1$, `a * half * half == a * (a**k)**2 = a**(2k+1) = a**n`.
+By <Ref id="recursive-correctness-principle" />, `fast_pow` is correct for all $n \ge 0$.
+
+**Counterexample (Missing progress on negative integer input).** Calling `fast_pow(2, -1)` violates the well-founded domain $D = \mathbb{N}$: in Python, `-1 // 2 == -1`, so `fast_pow(2, -1)` invokes `fast_pow(2, -1)` forever until `RecursionError`! Guarding preconditions (`if n < 0: raise ValueError(...)`) preserves well-foundedness.
+
+<PlantUML code={`@startuml
+skinparam shadowing false
+rectangle "F(5)" as F5 #EEF2FF
+rectangle "F(4)" as F4 #E0F2FE
+rectangle "F(3) [first]" as F3A #E0F2FE
+rectangle "F(3) [recomputed]" as F3B #FEE2E2
+rectangle "F(2) [first]" as F2A #DCFCE7
+rectangle "F(2) [recomputed]" as F2B #FEE2E2
+rectangle "F(2) [recomputed x3]" as F2C #FEE2E2
+F5 --> F4
+F5 --> F3B
+F4 --> F3A
+F4 --> F2B
+F3A --> F2A
+F3B --> F2C
+@enduml`} />
+
+## Call Stacks, Linear vs Tree Recursion, and Memoization
+
+Notice the difference in call-graph shape between two recursive implementations:
+* **Linear recursion** (`fast_pow`, `factorial`) spawns at most one subproblem per call, using stack depth $O(d)$ and total calls $O(d)$.
+* **Tree recursion** (`fib(n - 1) + fib(n - 2)`, subset enumeration) branches into multiple recursive calls per frame. When distinct branches reach the *same* subproblem repeatedly, total calls grow exponentially unless results are cached.
+
+<MathStatement id="fibonacci-call-count" kind="proposition" title="Exponential Call Count of Naive Fibonacci" proofId="fibonacci-call-proof">
+
+Let $C(n)$ be the total calls executed by naive <code>fib(n)</code> (summing <code>fib(n-1) + fib(n-2)</code> with base cases $n \le 1$). For all $n \ge 0$, $C(n) = 2 F_{n+1} - 1 = \Theta(\varphi^n)$, where $\varphi = \frac{1 + \sqrt{5}}{2}$.
+
+</MathStatement>
+
+<MathProof id="fibonacci-call-proof" for="fibonacci-call-count" collapsible>
+
+Base cases: $C(0) = 1 = 2 F_1 - 1$ and $C(1) = 1 = 2 F_2 - 1$.
+For $n \ge 2$, `fib(n)` performs 1 self-call plus all calls in `fib(n-1)` and `fib(n-2)`:
+
+$$C(n) = 1 + C(n - 1) + C(n - 2).$$
+
+By the inductive hypothesis:
+
+$$C(n) = 1 + (2 F_n - 1) + (2 F_{n-1} - 1) = 2(F_n + F_{n-1}) - 1 = 2 F_{n+1} - 1.$$
+
+Since $F_n = \Theta(\varphi^n)$, naive recursion performs exponential work despite only $n + 1$ unique subproblems. ∎
+
+</MathProof>
+
+**Memoization** attaches a lookup table (`dict` or `@functools.lru_cache`) mapping each argument tuple to its computed value. The *first* call to `fib(k)` computes and caches the result; every subsequent call to `fib(k)` returns in $O(1)$ without spawning children, transforming the exponential call tree into a DAG of at most $2n - 1$ calls (`1` root + `2` edges from each non-base node $k \in \{2..n\}$).
+
+<RecursionTreePlayground client:load />
+
+<CodeRunner
+  client:load
+  title="Measure naive call explosion versus lru_cache memoization"
+  language="python"
+  code={`from functools import lru_cache
+
+def fib_naive(n, counter):
+    counter[0] += 1
+    if n <= 1:
+        return n
+    return fib_naive(n - 1, counter) + fib_naive(n - 2, counter)
+
+@lru_cache(maxsize=None)
+def fib_memo(n):
+    if n <= 1:
+        return n
+    return fib_memo(n - 1) + fib_memo(n - 2)
+
+cnt = [0]
+val = fib_naive(10, cnt)
+print(f"F(10)={val}, naive_calls={cnt[0]}, memo_info={fib_memo(10)}")
+print(fib_memo.cache_info())`}
+  output={`F(10)=55, naive_calls=177, memo_info=55
+CacheInfo(hits=8, misses=11, maxsize=None, currsize=11)`}
+/>
+
+<Quiz
+  client:load
+  title="Recursion call trees, stack limits, and memoization"
+  question="Evaluate the following claims about recursive execution in Python."
+  options={[
+    { id: '1', text: 'Memoizing a pure recursive function requires hashable arguments and deterministic outputs.', isCorrect: true },
+    { id: '2', text: 'Naive `fib(10)` makes `177` calls, whereas memoized `fib(10)` evaluates each `k = 0..10` once.', isCorrect: true },
+    { id: '3', text: 'Python automatically converts tail-recursive functions into constant-space loops without allocating frames.', isCorrect: false },
+    { id: '4', text: 'Any recursive function can safely omit base cases whenever `@lru_cache` memoization is enabled.', isCorrect: false }
+  ]}
+  explanation="CPython deliberately preserves full stack tracebacks and does not perform tail-call elimination, so linear recursion depth is bounded by `sys.getrecursionlimit()`. Memoization caches pure functions only and cannot rescue missing base cases from infinite descent."
+/>
+
+## Structural Recursion Over Nested Data
+
+Structural induction generalizes integer induction to arbitrary recursive data types: nested lists, arithmetic expressions, and trees. A **nested list** is either a primitive atom or a finite list of nested lists; structural recursion processes atoms in the base branch and maps itself recursively over sublists.
+
+**Worked Example 2 (Deep sum over arbitrarily nested lists).**
+```python
+def deep_sum(tree):
+    if isinstance(tree, (int, float)):
+        return tree
+    total = 0
+    for child in tree:
+        total += deep_sum(child)
+    return total
+```
+Each recursive call descends one strict nesting level (`depth(child) <= depth(tree) - 1`), so well-foundedness on finite tree depth guarantees termination even on empty inner lists `[]` (where the `for` loop executes zero iterations and returns `0`).
+
+<FillInExercise
+  client:load
+  title="Verify memoized Fibonacci subproblem complexity"
+  prompt={`In memoized \`fib(n)\` for $n \\ge 2$, there are exactly $n + 1$ distinct subproblems ($0, 1, \\dots, n$), each spawning at most $2$ recursive lookups. Therefore total recursive invocations drop from $\\Theta(\\varphi^n)$ to [!blank!] and memoized cache misses equal [!blank!].`}
+  answers={[["O(n)", "\\Theta(n)", "Theta(n)"], "n + 1"]}
+  explanation="Each of the n + 1 distinct integers 0..n misses the cache exactly once; every subsequent encounter hits the cache in O(1), yielding at most 2n - 1 total invocations."
+/>
+
+<CaseStudy
+  client:load
+  title="Stack depth vs iterative conversion in production parsers"
+  scenario="A JSON-like configuration validator uses clean structural recursion to inspect nested dictionaries. Under adversarial input containing 2,500 levels of nested arrays `[[[...]]]`, the validator crashes with `RecursionError: maximum recursion depth exceeded`."
+  question="What structural change preserves exact recursive semantics while eliminating the CPython stack-depth failure?"
+  options={[
+    { id: '1', text: 'Replace the call stack with an explicit heap-allocated list stack (or enforce a nesting cap).', isCorrect: true },
+    { id: '2', text: 'Add `@lru_cache(maxsize=None)` to the recursive validator without changing its call structure.', isCorrect: false },
+    { id: '3', text: 'Rewrite the function in tail-recursive style so CPython eliminates stack frames automatically.', isCorrect: false },
+    { id: '4', text: 'Set `sys.setrecursionlimit(10**9)` blindly so every input allocates arbitrary C stack memory.', isCorrect: false }
+  ]}
+  explanation="Memoization does not reduce stack depth along a single deep chain, CPython has no tail-call optimization, and raising `setrecursionlimit` arbitrarily risks a C-stack segfault. An explicit heap stack handles unbounded nesting safely while optionally enforcing a domain nesting cap."
+/>
+
+## Deliberate Omissions
+
+* **Continuation-passing style (CPS) and trampolines:** Automated transformation of arbitrary recursion into heap-allocated continuations belongs to Programming Languages.
+* **Master Theorem proof for general recurrences:** Asymptotic solution of divide-and-conquer recurrences is developed formally in Chapter 4.
+
+## Exercises
+
+<ExerciseSet>
+
+<Exercise id="ex-fib-calls-verify" type="verify" level="recall" title="Exact Call Count Verification">
+
+Using <Ref id="fibonacci-call-count" />, compute the exact number of calls made by naive `fib(8)` and verify it equals $2 F_9 - 1$.
+
+<ExerciseSolution hint="List F_0 = 0, F_1 = 1, ..., F_9 = 34.">
+
+**Solution:**
+
+Fibonacci values: $F_0=0, F_1=1, F_2=1, F_3=2, F_4=3, F_5=5, F_6=8, F_7=13, F_8=21, F_9=34$.
+By <Ref id="fibonacci-call-count" />, $C(8) = 2 F_9 - 1 = 2(34) - 1 = 67$ calls.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-structural-flatten" type="prove" level="application" title="Correctness Proof for Nested List Flattening">
+
+Prove by structural induction that `flatten(x)` returns a single flat list containing all primitive non-list leaves of `x` in left-to-right order:
+```python
+def flatten(x):
+    if not isinstance(x, list):
+        return [x]
+    out = []
+    for item in x:
+        out.extend(flatten(item))
+    return out
+```
+
+<ExerciseSolution hint="Induct on the structural nesting height of x: base cases are primitive values and empty lists [].">
+
+**Proof:**
+
+* **Base cases:**
+  - If `x` is not a `list`, `flatten(x)` returns `[x]`, preserving the sole leaf in order.
+  - If `x == []`, the loop runs zero times and returns `[]`, matching the zero leaves of `[]`.
+* **Structural inductive step:** Assume `x = [item_0, ..., item_{k-1}]` ($k \ge 1$). Each `item_j` is a strict sub-structure with strictly smaller nesting depth/node count than `x`. By the inductive hypothesis, `flatten(item_j)` terminates and returns the leaves of `item_j` in left-to-right order. Iterating `j = 0..k-1` and extending `out` concatenates those lists left-to-right, preserving exact leaf sequence. ∎
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-subsets-count" type="construct" level="transfer" title="Power-Set Generation and Inductive Size Proof">
+
+Write a recursive function `subsets(items)` returning all $2^n$ subsets of a list of $n$ distinct items, and prove by induction on $n$ that `len(subsets(items)) == 2**n`.
+
+<ExerciseSolution hint="Split items into first = items[0] and rest = items[1:], compute without_first = subsets(rest), then combine without_first with [ [first] + s for s in without_first ].">
+
+**Solution:**
+
+```python
+def subsets(items):
+    if not items:
+        return [[]]
+    first, rest = items[0], items[1:]
+    without_first = subsets(rest)
+    with_first = [[first] + s for s in without_first]
+    return without_first + with_first
+```
+* **Base case ($n = 0$):** Returns `[[]]`, length $1 = 2^0$.
+* **Inductive step ($n \ge 1$):** Assuming `len(subsets(rest)) == 2**(n-1)`, `without_first` and `with_first` are disjoint (none in `without_first` contains `first`; all in `with_first` do) and each has length $2^{n-1}$. Total count is $2^{n-1} + 2^{n-1} = 2^n$. ∎
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-memo-pitfall" type="negate" level="application" title="Counterexample When Memoizing Unhashable or Impure Calls">
+
+Explain why decorating `def bad_memo(lst): return sum(lst)` with `@lru_cache` fails at runtime, and why decorating an impure function `def next_id(tag): counter += 1; return f"{tag}-{counter}"` violates specification semantics.
+
+<ExerciseSolution hint="Check dictionary key requirements in Python and referential transparency.">
+
+**Solution:**
+
+1. `lru_cache` stores call arguments in a dictionary; passing a mutable `list` raises `TypeError: unhashable type: 'list'`. Converting to `tuple` fixes hashability.
+2. `next_id('user')` is **impure** (depends on and mutates `counter`). On the second call `next_id('user')`, `@lru_cache` returns the stale cached `'user-1'` instead of `'user-2'`, silently breaking uniqueness!
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-coin-ways-memo" type="tool" level="transfer" title="Memoized Staircase Ways With Explicit Cache">
+
+Complete the recursive memoized function `climb_ways(n, memo)` counting distinct ways to climb $n$ steps taking $1$, $2$, or $3$ steps at a time.
+
+<CodeExercise
+  client:load
+  title="Complete top-down memoized recurrence"
+  code={`def climb_ways(n, memo=None):
+    if memo is None:
+        memo = {}
+    if n < 0:
+        return 0
+    if n == 0:
+        return 1
+    if n in memo:
+        return memo[n]
+    memo[n] = climb_ways(n - 1, memo) + climb_ways(n - 2, memo) + [!blank!]
+    return memo[n]`}
+  answers={["climb_ways(n - 3, memo)"]}
+  explanation="From step n, the last jump had size 1, 2, or 3, leading to three mutually exclusive subproblems n - 1, n - 2, and n - 3, passing the shared memo dictionary."
+/>
+
+<ExerciseSolution hint="Sum the three valid step sizes 1, 2, and 3 while forwarding `memo`.">
+
+Base case `n == 0` has $1$ empty way; `n < 0` has $0$ ways. Forwarding `memo` reduces the $O(3^n)$ call tree to $O(n)$ unique subproblems.
+
+</ExerciseSolution>
+
+</Exercise>
+
+</ExerciseSet>
+
+## References & Further Reading
+
+* Abelson, H., & Sussman, G. J. (1996). *Structure and Interpretation of Computer Programs* (2nd ed.), §1.2. MIT Press.
+* Lehman, E., Leighton, F. T., & Meyer, A. R. (2015). [Mathematics for Computer Science (MIT 6.042J)](https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-spring-2015/), Ch. 5: Induction.
+* [Python 3 Documentation: functools.lru_cache](https://docs.python.org/3/library/functools.html#functools.lru_cache).

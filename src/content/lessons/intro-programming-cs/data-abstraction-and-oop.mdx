@@ -1,0 +1,269 @@
+---
+title: Data Abstraction, Invariants, and Object-Oriented Design
+kind: lesson
+course: intro-programming-cs
+description: Abstraction barriers separating abstract interfaces from concrete representation, representation invariants, dunder contracts, and composition over fragile inheritance.
+estimatedMinutes: 450
+prerequisites:
+  - Reference semantics, mutability, and hashability invariants
+  - Precondition and postcondition function contracts
+outcomes:
+  - Design abstract data types with explicit abstraction barriers and verified representation invariants
+  - Implement Python special methods (`__eq__`, `__hash__`, `__repr__`) while preserving algebraic and hash contracts
+  - Evaluate composition versus inheritance using the Liskov Substitution Principle
+assessment: Implement an invariant-enforcing ADT with equality and hashing contracts and prove that every public operation preserves the representation invariant.
+omissions:
+  - Multiple inheritance MRO (C3 linearization) and metaclasses belong to Advanced Python Internals.
+  - Design-pattern catalogs (Visitor, Abstract Factory) belong to Software Architecture.
+---
+import MathStatement from '../../../components/MathStatement.astro';
+import MathProof from '../../../components/MathProof.astro';
+import Ref from '../../../components/Ref.astro';
+import Quiz from '../../../components/Quiz';
+import CodeRunner from '../../../components/CodeRunner';
+import CodeExercise from '../../../components/CodeExercise';
+import FillInExercise from '../../../components/FillInExercise';
+import CaseStudy from '../../../components/CaseStudy';
+import PlantUML from '../../../components/PlantUML.astro';
+import ExerciseSet from '../../../components/ExerciseSet.astro';
+import Exercise from '../../../components/Exercise.astro';
+import ExerciseSolution from '../../../components/ExerciseSolution.astro';
+
+When client code reaches directly into a rational number's tuple `(num, den)` and builds `(2, 6)` or `(1, -3)` without reducing by $\gcd$, equality checks `(2, 6) == (1, 3)` fail and zero denominators crash distant callers. **Data abstraction** enforces a strict **abstraction barrier**: clients interact exclusively through public operations, while constructors and methods guarantee a formal **representation invariant** at every boundary.
+
+## Abstraction Barriers and Representation Invariants
+
+An **Abstract Data Type (ADT)** is defined by its operations and behavioral axioms rather than its memory layout. Separating *what* an ADT guarantees from *how* its fields are stored lets the internal representation evolve (for example, switching from an unsorted list to a balanced search tree or hash table) without breaking any client.
+
+{/* Source tracking: Abstraction barriers and representation invariants synthesized from Abelson & Sussman, SICP Ch. 2.1, and Liskov & Guttag, Program Development in Java, Ch. 5. */}
+
+<MathStatement id="representation-invariant-def" kind="definition" title="Representation Invariant and Abstraction Function">
+
+Let an ADT represent abstract values $A$ via concrete object states $R$. Its **representation invariant** $RI: R \to \{\text{True}, \text{False}\}$ characterizes the subset of well-formed concrete states, and its **abstraction function** $AF: \{r \in R : RI(r)\} \to A$ maps each valid concrete state to the abstract value it represents. Every constructor must establish $RI$, and every public method assuming $RI$ on entry must preserve $RI$ on exit.
+
+</MathStatement>
+
+**Worked Example 1 (Canonical `Rational` ADT).** Consider representing $\mathbb{Q}$ as concrete integer pairs `(num, den)`:
+* **Representation invariant $RI(num, den)$:** $den > 0$ and $\gcd(|num|, den) = 1$ (and if $num = 0$, $den = 1$).
+* **Abstraction function $AF(num, den)$:** the rational number $\frac{num}{den} \in \mathbb{Q}$.
+Because $RI$ forces a unique canonical reduced form for every rational value, structural equality `r1 == r2` reduces directly to `(r1.num, r1.den) == (r2.num, r2.den)` without cross-multiplication!
+
+**Counterexample (Broken $RI$ via direct field mutation).** If `Rational` allows callers to write `r.den = 0` or `r.num = 2` on `Rational(1, 4)`, `RI` breaks silently: `Rational(2, 4) == Rational(1, 2)` evaluates to `False`, and `r.den = 0` introduces division by zero outside the constructor. Enforcing `RI` requires treating value objects as immutable (or guarding mutator methods).
+
+<PlantUML code={`@startuml
+skinparam shadowing false
+package "Client Layer (Arithmetic Expressions)" #EEF2FF {
+  [add_rationals(r1, r2)]
+}
+package "Public ADT Interface (Abstraction Barrier)" #DCFCE7 {
+  [Rational(num, den)]
+  [__add__ / __eq__ / __repr__]
+}
+package "Concrete Representation (RI Enforced)" #FEF3C7 {
+  [_num: int, _den: int > 0, gcd=1]
+}
+[add_rationals(r1, r2)] --> [__add__ / __eq__ / __repr__] : "uses only public ops"
+[__add__ / __eq__ / __repr__] --> [_num: int, _den: int > 0, gcd=1] : "preserves RI"
+@enduml`} />
+
+<CodeRunner
+  client:load
+  title="Verify Rational ADT invariants and canonical arithmetic"
+  language="python"
+  code={`from math import gcd
+
+class Rational:
+    def __init__(self, num, den):
+        if den == 0:
+            raise ZeroDivisionError("Denominator cannot be zero")
+        sign = -1 if den < 0 else 1
+        g = gcd(abs(num), abs(den))
+        self.num = sign * (num // g)
+        self.den = abs(den) // g
+
+    def __add__(self, other):
+        return Rational(self.num * other.den + other.num * self.den, self.den * other.den)
+
+    def __eq__(self, other):
+        return isinstance(other, Rational) and self.num == other.num and self.den == other.den
+
+    def __repr__(self):
+        return f"Rational({self.num}, {self.den})"
+
+r1 = Rational(2, 6)
+r2 = Rational(1, -6)
+print("r1 =", r1, "r2 =", r2, "r1 + r2 =", r1 + r2, "eq =", (r1 + r2 == Rational(1, 6)))`}
+  output={`r1 = Rational(1, 3) r2 = Rational(-1, 6) r1 + r2 = Rational(1, 6) eq = True`}
+/>
+
+## Classes, Special Methods, and Contracts
+
+In Python, operators (`+`, `==`, `len`, indexing) dispatch to **dunder** (double-underscore) methods. Defining `__eq__` without `__hash__` automatically sets `__hash__ = None` to protect <Ref id="hash-equality-contract" />; immutable value classes that define `__eq__` and wish to live in sets or dict keys must define a compatible `__hash__`.
+
+<Quiz
+  client:load
+  title="Abstraction barriers and Python special methods"
+  question="Evaluate the following statements about Python classes and ADT invariants."
+  options={[
+    { id: '1', text: 'Defining `__eq__` on a class without defining `__hash__` automatically disables hashing to protect hash-table invariants.', isCorrect: true },
+    { id: '2', text: 'Checking `isinstance(other, Rational)` in `__eq__` and returning `NotImplemented` for unknown types allows Python to fall back cleanly.', isCorrect: true },
+    { id: '3', text: 'Every class that exposes getter and setter methods for every private field establishes an effective abstraction barrier.', isCorrect: false },
+    { id: '4', text: 'The representation invariant only needs to hold after `__init__` finishes, regardless of later mutating methods.', isCorrect: false }
+  ]}
+  explanation="Python disables `__hash__` when `__eq__` is overridden so mutable or unequal-hash objects cannot silently corrupt sets. Returning `NotImplemented` lets the other operand's `__eq__` run. Raw getters/setters for internal storage leak representation details and allow callers to break `RI`."
+/>
+
+## Composition vs Inheritance and Liskov Substitution
+
+Subclassing (`class Sub(Base):`) creates a tight coupling to `Base`'s internal methods and invariants. Whenever a subtype overrides behavior, it must obey the **Liskov Substitution Principle (LSP)**:
+
+<MathStatement id="liskov-substitution" kind="invariant" title="Liskov Substitution Principle">
+
+If $S$ is a subtype of $T$, then objects of type $T$ may be replaced with objects of type $S$ without altering any safety or correctness property proved against $T$'s specification: $S$ may **weaken** preconditions ($P_T \implies P_S$) and **strengthen** postconditions ($Q_S \implies Q_T$), never the reverse.
+
+</MathStatement>
+
+**Worked Example 2 (The Rectangle–Square LSP violation).** Suppose `Rectangle` guarantees postcondition: calling `r.set_width(5); r.set_height(4)` yields `r.area() == 20`. Making `Square` inherit from `Rectangle` by overriding `set_width(w)` to set *both* width and height to `w` breaks `Rectangle`'s postcondition: `s.set_width(5); s.set_height(4)` yields `s.area() == 16 != 20`! `Square` is mathematically a *value* restriction of a rectangle, not a *mutable behavioral subtype*.
+
+<FillInExercise
+  client:load
+  title="Check Liskov Substitution precondition and postcondition rules"
+  prompt={`Under Liskov Substitution, a valid subtype $S$ of $T$ may accept a wider set of inputs (by [!blank!] preconditions) and guarantee at least everything $T$ promises (by [!blank!] postconditions).`}
+  answers={["weakening", "strengthening"]}
+  explanation="A caller verified against T satisfies T's precondition and relies on T's postcondition. Subtype S must accept every input T accepts (weaker precondition) and deliver a result satisfying all of T's guarantees (stronger postcondition)."
+/>
+
+<CaseStudy
+  client:load
+  title="Choosing composition over inheritance for a bounded stack"
+  scenario="An engineer needs a `BoundedStack(capacity)` with `push`, `pop`, and `len`. One proposal subclasses Python's built-in `list` (`class BoundedStack(list): ...`) and overrides `append`; another wraps a private `self._items = []` list inside a standalone class."
+  question="Why does composition (`self._items`) prevent invariant corruption that `class BoundedStack(list)` permits?"
+  options={[
+    { id: '1', text: 'Subclassing `list` exposes inherited methods like `insert`, `extend`, and slice assignment that bypass the capacity check.', isCorrect: true },
+    { id: '2', text: 'Python forbids subclassing built-in container types like `list` and `dict` at runtime.', isCorrect: false },
+    { id: '3', text: 'Composition automatically executes `push` and `pop` in O(1) while list subclassing takes O(n).', isCorrect: false },
+    { id: '4', text: 'Wrapping `self._items` makes the internal Python list immutable to all methods.', isCorrect: false }
+  ]}
+  explanation="Subclassing `list` inherits dozens of mutating methods (`extend`, `insert`, `__setitem__`) that silently violate `len(stack) <= capacity` unless every single one is overridden. Composition exposes only the exact ADT contract."
+/>
+
+<CodeExercise
+  client:load
+  title="Enforce representation invariant in a BoundedStack ADT"
+  code={`class BoundedStack:
+    def __init__(self, capacity: int):
+        if capacity < 0:
+            raise ValueError("capacity must be non-negative")
+        self._capacity = capacity
+        self._items = []
+
+    def push(self, item) -> None:
+        if len(self._items) >= [!blank!]:
+            raise OverflowError("stack capacity exceeded")
+        self._items.append(item)`}
+  answers={["self._capacity"]}
+  explanation="Enforcing len(self._items) < self._capacity before appending preserves the invariant 0 <= len(self._items) <= self._capacity."
+/>
+
+## Deliberate Omissions
+
+* **Abstract Base Classes (`abc.ABC`) and `typing.Protocol`:** Structural subtyping protocols are noted as static tooling complements to runtime contract checks.
+* **Multiple inheritance diamond resolution (C3 MRO):** Avoiding deep inheritance hierarchies via composition makes MRO complexity unnecessary for clean ADT design.
+
+## Exercises
+
+<ExerciseSet>
+
+<Exercise id="ex-ri-interval" type="formalise" level="application" title="Representation Invariant for Closed Interval ADT">
+
+Define a closed interval ADT `Interval(lo, hi)` ($lo \le hi$) with `contains(x)` and `intersect(other)`. State $RI$, $AF$, and prove that `intersect` preserves $RI$ when intervals overlap and raises `ValueError` (or returns `None`) when disjoint.
+
+<ExerciseSolution hint="RI: lo <= hi and both finite. Intersection of [a, b] and [c, d] is [max(a, c), min(b, d)] when max(a, c) <= min(b, d).">
+
+**Solution:**
+
+* **Representation Invariant $RI$:** `lo <= hi` and both `lo`, `hi` are finite numbers.
+* **Abstraction Function $AF$:** Closed set $\{x \in \mathbb{R} : lo \le x \le hi\}$.
+* **`intersect(other)`:** Let `new_lo = max(self.lo, other.lo)` and `new_hi = min(self.hi, other.hi)`. If `new_lo > new_hi`, return `None` (disjoint). Otherwise return `Interval(new_lo, new_hi)`, which directly satisfies `new_lo <= new_hi` ($RI$) and equals $\{x : lo_1 \le x \le hi_1\} \cap \{x : lo_2 \le x \le hi_2\}$. ∎
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-rational-proof" type="prove" level="transfer" title="Prove Rational.__add__ Preserves Canonical Invariant">
+
+Assuming `r1` and `r2` satisfy `Rational`'s $RI$ ($den > 0$, $\gcd(|num|, den) = 1$), prove that `r1 + r2` in Worked Example 1 constructs an instance satisfying $RI$ and $AF(r_1 + r_2) = AF(r_1) + AF(r_2)$.
+
+<ExerciseSolution hint="Check denominator positivity first: r1.den > 0 and r2.den > 0 implies r1.den * r2.den > 0, then trace gcd division.">
+
+**Proof:**
+
+1. By $RI$ on inputs, $d_1 = r_1.\text{den} > 0$ and $d_2 = r_2.\text{den} > 0$, so `raw_den = d_1 * d_2 > 0` (never zero).
+2. Let `raw_num = r1.num * d_2 + r2.num * d_1`. Dividing both by $g = \gcd(|\text{raw\_num}|, \text{raw\_den}) \ge 1$ preserves exact ratio $\frac{\text{raw\_num}}{\text{raw\_den}} = \frac{n_1}{d_1} + \frac{n_2}{d_2}$ and reduces their gcd to $1$, with `den = raw_den // g > 0`.
+3. Thus $RI$ holds on exit and $AF$ matches rational addition. ∎
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-lsp-readonly-counterexample" type="negate" level="transfer" title="Diagnose an LSP Violation in a Collection Hierarchy">
+
+Suppose `MutableBag` promises `add(x)` increases `len(bag)` by `1`. An engineer creates subclass `UniqueSet(MutableBag)` overriding `add(x)` to ignore duplicates (`len` stays unchanged when `x in bag`). Explain why this violates <Ref id="liskov-substitution" />.
+
+<ExerciseSolution hint="Compare the postcondition len_after == len_before + 1 promised by MutableBag against UniqueSet's behavior.">
+
+**Solution:**
+
+`MutableBag`'s postcondition guarantees `len(b)` increases by `1` on every `b.add(x)`. `UniqueSet` weakens this postcondition (`len` increases by `0` or `1`), breaking any client proved against `MutableBag` (such as a loop counting total added items via `len(bag)`). Under LSP, `UniqueSet` is not a behavioral subtype of `MutableBag`.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-rational-hash" type="tool" level="application" title="Add Immutable Hashing to Rational">
+
+Complete `__hash__` for `Rational` so equal rationals (`Rational(2, 6)` and `Rational(1, 3)`) produce identical hashes and work safely as dictionary keys.
+
+<CodeExercise
+  client:load
+  title="Canonical Rational __hash__"
+  code={`def __hash__(self):
+    return hash((self.num, [!blank!]))`}
+  answers={["self.den"]}
+  explanation="Because RI guarantees every Rational stores a unique canonical (self.num, self.den) pair, hashing the tuple (self.num, self.den) guarantees r1 == r2 implies hash(r1) == hash(r2)."
+/>
+
+<ExerciseSolution hint="Hash the canonical reduced numerator and denominator tuple.">
+
+Since `Rational(2, 6)` and `Rational(1, 3)` both normalize to `(1, 3)` during `__init__`, `hash((self.num, self.den))` automatically satisfies <Ref id="hash-equality-contract" /> (assuming `num` and `den` are never mutated after construction).
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-barrier-migration" type="construct" level="synthesis" title="Swapping Representation Behind an Abstraction Barrier">
+
+A `PriorityQueue` ADT initially stores items in an unsorted Python `list` (`enqueue`: $O(1)$, `pop_min`: $O(n)$). Design a clean public ADT interface (`enqueue(item, priority)`, `pop_min()`, `peek_min()`, `__len__()`) so replacing the internal list with a binary min-heap changes zero lines of client code, and specify the min-heap representation invariant.
+
+<ExerciseSolution hint="State the heap-order property h[i] <= h[2*i+1] and h[i] <= h[2*i+2] as RI, and ensure no method returns the raw internal array.">
+
+**Solution:**
+
+* **Public interface:** `enqueue(item, priority)`, `pop_min() -> item`, `peek_min() -> item`, `__len__() -> int`. Never expose `_heap`.
+* **Min-heap Representation Invariant $RI$:** For every valid index $i$ in `_heap`:
+  - if $2i + 1 < \text{len}(\text{\_heap})$, `_heap[i].priority <= _heap[2*i + 1].priority`;
+  - if $2i + 2 < \text{len}(\text{\_heap})$, `_heap[i].priority <= _heap[2*i + 2].priority`.
+* Because clients only call the four public operations, swapping from unsorted list to min-heap improves `pop_min` from $O(n)$ to $O(\log n)$ transparently.
+
+</ExerciseSolution>
+
+</Exercise>
+
+</ExerciseSet>
+
+## References & Further Reading
+
+* Abelson, H., & Sussman, G. J. (1996). *Structure and Interpretation of Computer Programs* (2nd ed.), §2.1, §2.5. MIT Press.
+* Liskov, B., & Guttag, J. (2000). *Program Development in Java*, Ch. 5–7. Addison-Wesley.
+* Ousterhout, J. (2018). *A Philosophy of Software Design*, Ch. 4: Modules Should Be Deep. Yaknyam Press.
+* [Python 3 Data Model: Special Method Names](https://docs.python.org/3/reference/datamodel.html#special-method-names).

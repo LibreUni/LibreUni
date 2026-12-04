@@ -1,0 +1,292 @@
+---
+title: "Lab: Debugging, Contracts, and Defensive Testing"
+kind: lab
+course: intro-programming-cs
+description: Constructive verification lab applying preconditions, postconditions, property-based invariants, differential testing, and systematic binary-search bug isolation.
+estimatedMinutes: 480
+prerequisites:
+  - State-transition traces and binary64 representation boundaries
+  - Loop invariants and integer termination variants
+outcomes:
+  - Encode preconditions and postconditions as executable contracts separating caller obligations from callee guarantees
+  - Construct differential and property-based test suites that expose subtle off-by-one and boundary defects
+  - Isolate defects systematically via minimal reproducing inputs and binary bisection of state transitions
+assessment: Repair three defective reference algorithms against an explicit contract suite and verify every edge case (empty, singleton, duplicate, and negative inputs) with executable assertions.
+omissions:
+  - Static type checkers (mypy/Pyright) and SMT-backed symbolic execution belong to Programming Languages and Verification.
+  - Distributed fault-injection testing belongs to Database Systems and Operating Systems Engineering.
+---
+import MathStatement from '../../../components/MathStatement.astro';
+import Ref from '../../../components/Ref.astro';
+import Quiz from '../../../components/Quiz';
+import CodeRunner from '../../../components/CodeRunner';
+import CodeExercise from '../../../components/CodeExercise';
+import CaseStudy from '../../../components/CaseStudy';
+import PlantUML from '../../../components/PlantUML.astro';
+import ExerciseSet from '../../../components/ExerciseSet.astro';
+import Exercise from '../../../components/Exercise.astro';
+import ExerciseSolution from '../../../components/ExerciseSolution.astro';
+
+A function that returns `0` on `mean([])` silently corrupts downstream statistics, whereas a function that raises `ValueError` enforces an explicit failure boundary. Informal "eyeballing" of output misses boundary defects on empty collections, duplicates, and negative integers. Engineering reliable software requires treating functions as **formal contracts** and verifying them against **falsifiable test suites** that discriminate correct implementations from plausible broken ones.
+
+## Preconditions, Postconditions, and Contract Boundaries
+
+Design by contract decomposes responsibility between the caller and the callee into an exact logical implication: if the caller satisfies the precondition on entry, the callee guarantees the postcondition on exit (and preserves any representation invariants).
+
+{/* Source tracking: Design-by-Contract preconditions and postconditions synthesized from Meyer, Object-Oriented Software Construction, Ch. 11, and Guttag, Ch. 7. */}
+
+<MathStatement id="function-contract-definition" kind="definition" title="Precondition / Postcondition Contract">
+
+For a function $f$ taking input $x$ and returning output $y = f(x)$, a **contract** is a pair $(P, Q)$ where:
+* **Precondition $P(x)$:** the domain constraint required of inputs before invoking $f$.
+* **Postcondition $Q(x, y)$:** the relation guaranteed between input $x$ and return value $y$ whenever $P(x)$ held on entry.
+
+If $P(x)$ fails at runtime across an untrusted boundary, $f$ must fail loudly (e.g., raise `ValueError`) rather than returning fabricated output.
+
+</MathStatement>
+
+**Worked Example 1 (Contract for integer partitioning).** Specify `partition_even_odd(nums: list[int]) -> tuple[list[int], list[int]]`:
+* **Precondition $P$:** `nums` is a finite list of integers (possibly empty).
+* **Postcondition $Q$:** Returns `(evens, odds)` such that:
+  1. every $v \in \text{evens}$ satisfies $v \bmod 2 = 0$;
+  2. every $v \in \text{odds}$ satisfies $v \bmod 2 \neq 0$;
+  3. $\text{sorted}(\text{evens} + \text{odds}) == \text{sorted}(\text{nums})$ (exact multiset preservation—preventing silent element loss or duplication!).
+
+**Counterexample (Weak postcondition allowing trivial cheating).** Checking only `all(x % 2 == 0 for x in evens)` and `all(x % 2 != 0 for x in odds)` passes for `return [], []` on every input! Without the multiset-preservation clause, an implementation that drops elements satisfies the check.
+
+<CodeRunner
+  client:load
+  title="Verify executable postconditions on partition_even_odd"
+  language="python"
+  code={`def partition_even_odd(nums):
+    evens = [x for x in nums if x % 2 == 0]
+    odds = [x for x in nums if x % 2 != 0]
+    assert len(evens) + len(odds) == len(nums)
+    assert all(x % 2 == 0 for x in evens)
+    assert all(x % 2 != 0 for x in odds)
+    return evens, odds
+
+for sample in [[], [2, 4, 6], [-3, 0, 7, -8, 11]]:
+    e, o = partition_even_odd(sample)
+    print(f"input={sample} -> evens={e}, odds={o}")`}
+  output={`input=[] -> evens=[], odds=[]
+input=[2, 4, 6] -> evens=[2, 4, 6], odds=[]
+input=[-3, 0, 7, -8, 11] -> evens=[0, -8], odds=[-3, 7, 11]`}
+/>
+
+## Equivalence Partitions and Property-Based Oracles
+
+Testing ten nearly identical positive inputs explores one equivalence class repeatedly while leaving negative values, empty inputs, and duplicates untouched. Systematic test design partitions the input domain into distinct behavioral regimes and complements unit examples with **differential testing**: comparing a fast optimized implementation against a slow, obviously correct reference oracle across generated inputs.
+
+<PlantUML code={`@startuml
+skinparam shadowing false
+rectangle "Input Generator\\n(Empty, Singleton, Duplicates, Random)" as GEN #EEF2FF
+rectangle "Fast Implementation\\n(Binary Search O(log n))" as FAST #DCFCE7
+rectangle "Reference Oracle\\n(Linear Scan O(n))" as ORACLE #FEF3C7
+rectangle "Contract Verifier\\narr[idx] == target or target not in arr" as CHK #FEE2E2
+GEN --> FAST : "test array & key"
+GEN --> ORACLE : "same array & key"
+FAST --> CHK : "candidate index"
+ORACLE --> CHK : "expected membership"
+@enduml`} />
+
+**Worked Example 2 (Differential oracle exposing a binary-search duplicate bug).** Suppose a contract requires `first_index(arr, target)` to return the *lowest* index $i$ with `arr[i] == target` (or `-1` if absent). Standard binary search returns *some* matching index, which passes every distinct-element test case! Running a deterministic differential generator over sorted arrays of length $0..8$ with repeated integers immediately produces `[1, 2, 2, 5], target=2`: standard binary search returns `2`, whereas the linear oracle `arr.index(2)` returns `1`, falsifying the candidate in milliseconds.
+
+<Quiz
+  client:load
+  title="Assertions, exceptions, and test oracle design"
+  question="Evaluate the following engineering practices for contracts and testing in Python."
+  options={[
+    { id: '1', text: 'Use `raise ValueError(...)` rather than `assert` when validating untrusted external inputs, because `python -O` strips `assert` statements.', isCorrect: true },
+    { id: '2', text: 'Differential testing pairs an optimized implementation against a simple brute-force oracle on small generated inputs.', isCorrect: true },
+    { id: '3', text: 'Checking `len(result) == len(input)` alone proves a sorting function produces a valid permutation.', isCorrect: false },
+    { id: '4', text: 'Ten random arrays of length 100 eliminate the need to test empty and single-element inputs.', isCorrect: false }
+  ]}
+  explanation="Python disables `assert` under `-O` optimization, so public preconditions must raise explicit exceptions. Length equality alone allows `[0, 0, 0]` to impersonate `[1, 2, 3]`, and random length-100 arrays never exercise `n = 0` or `n = 1` boundary branches."
+/>
+
+## Systematic Defect Isolation and Bisection
+
+Randomly editing code until a failure disappears masks root causes and introduces secondary regressions. Scientific debugging follows a disciplined loop:
+
+1. **Reproduce deterministically:** Freeze random seeds and capture the exact failing input.
+2. **Minimize the failing input:** Shrink array size or string length until removing any element makes the test pass (delta debugging).
+3. **Form a falsifiable hypothesis:** Identify which invariant (<Ref id="loop-invariant-principle" />) broke first and predict the state value at a specific line before running the trace.
+4. **Verify and add regression test:** Confirm the repaired function passes the minimized counterexample *and* the full differential suite.
+
+**Worked Example 3 (Isolating a silent boundary bug in `remove_duplicates_sorted`).** Inspect the broken function:
+```python
+def buggy_dedup(nums):
+    if not nums:
+        return []
+    out = []
+    for i in range(len(nums) - 1):
+        if nums[i] != nums[i + 1]:
+            out.append(nums[i])
+    return out
+```
+Trace on minimized failing input `[5]`: `range(0)` is empty, so `out` stays `[]` instead of `[5]`! The invariant should ensure the *final* element of every non-empty run—including `nums[-1]`—is appended (or compare `nums[i] != out[-1]` initialized with `out = [nums[0]]`).
+
+<CodeExercise
+  client:load
+  title="Repair deduplication with invariant preservation"
+  code={`def dedup_sorted(nums):
+    if not nums:
+        return []
+    out = [[!blank!]]
+    for x in nums[1:]:
+        if x != out[-1]:
+            out.append(x)
+    return out`}
+  answers={["nums[0]"]}
+  explanation="Initializing out = [nums[0]] establishes the invariant that out holds the deduplicated prefix up to the current index, so every non-empty input—including singletons—retains its boundary element."
+/>
+
+<CaseStudy
+  client:load
+  title="Choosing a debugging strategy for an intermittent parser failure"
+  scenario="A configuration parser throws an unhandled IndexError on 1 out of 500 production payloads of ~4,000 characters. Logging prints only the exception type without the payload."
+  question="What is the highest-leverage first engineering step to isolate and fix the root cause?"
+  options={[
+    { id: '1', text: 'Capture a failing payload, minimize it to the shortest input triggering the IndexError, then encode it as a permanent regression test.', isCorrect: true },
+    { id: '2', text: 'Wrap the parser entry point in a bare `try/except IndexError: return {}` block to prevent crashes.', isCorrect: false },
+    { id: '3', text: 'Rewrite the entire parser in another language before reproducing the failing token sequence.', isCorrect: false },
+    { id: '4', text: 'Increase the payload buffer limit and redeploy without adding a unit test.', isCorrect: false }
+  ]}
+  explanation="Swallowing IndexError converts a crash into silent data corruption. Capturing and shrinking the input exposes the exact missing bounds check (such as an unclosed quote at EOF) and ensures the regression test prevents recurrence."
+/>
+
+## Deliberate Omissions
+
+* **Automated shrinking frameworks (Hypothesis):** Property-based shrinking algorithms are used conceptually here via small exhaustive generators; library-specific decorators belong to software testing toolkits.
+* **Interactive debugger protocols (DAP / `pdb`):** IDE stepping mechanics are omitted in favor of invariant-driven state tracing that works in any environment.
+
+## Exercises
+
+<ExerciseSet>
+
+<Exercise id="ex-weak-postcondition" type="construct" level="application" title="Falsify an Underspecified Sorting Postcondition">
+
+Suppose a test checks only `all(res[i] <= res[i+1] for i in range(len(res) - 1))` and `set(res) == set(nums)`. Construct an input `nums` and a broken function `bad_sort(nums)` that passes both assertions while failing to sort `nums` correctly.
+
+<ExerciseSolution hint="Use duplicate elements so set equality ignores multiplicities.">
+
+**Solution:**
+
+Input: `nums = [1, 2, 2]`.
+Broken function: `return sorted(set(nums))` -> `[1, 2]`.
+* `1 <= 2` holds (sortedness passes).
+* `set([1, 2]) == {1, 2} == set([1, 2, 2])` holds (set equality passes).
+Yet `[1, 2]` dropped an element! Correct postconditions must preserve exact **multiplicities** (e.g., `collections.Counter(res) == collections.Counter(nums)`).
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-contract-exception" type="verify" level="recall" title="Caller vs Callee Boundary Validation">
+
+Write a contract-compliant `safe_divide(numerator: float, denominator: float) -> float` that rejects zero or non-finite inputs explicitly instead of returning sentinel values such as `0.0` or `None`.
+
+<ExerciseSolution hint="Use math.isfinite and check denominator == 0 before dividing.">
+
+**Solution:**
+
+```python
+import math
+
+def safe_divide(numerator: float, denominator: float) -> float:
+    if not (math.isfinite(numerator) and math.isfinite(denominator)):
+        raise ValueError("Inputs must be finite numbers")
+    if denominator == 0.0:
+        raise ZeroDivisionError("Denominator must be non-zero")
+    return numerator / denominator
+```
+
+Failing loudly with explicit exceptions ensures callers cannot silently propagate `None` or fabricated `0.0` ratios into subsequent calculations.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-differential-oracle" type="tool" level="transfer" title="Differential Test Harness for Median Selection">
+
+Complete the differential test function comparing a fast `fast_median(nums)` against a sorted-copy reference oracle over odd- and even-length lists.
+
+<CodeExercise
+  client:load
+  title="Complete the differential median oracle"
+  code={`def oracle_median(nums):
+    if not nums:
+        raise ValueError("empty input")
+    s = sorted(nums)
+    mid = len(s) // 2
+    if len(s) % 2 == 1:
+        return float(s[mid])
+    return (s[mid - 1] + s[mid]) / [!blank!]`}
+  answers={[["2", "2.0"]]}
+  explanation="For an even-length sorted sequence s of length 2k, the two middle elements sit at indices mid - 1 and mid, and their arithmetic mean divides their sum by 2."
+/>
+
+<ExerciseSolution hint="In 0-indexed Python, for length 4 (mid = 2), the middle elements are s[1] and s[2].">
+
+Testing odd-length (`[7]`, `[3, 1, 2]`) and even-length (`[1, 4]`, `[10, 2, 8, 4]`) cases plus empty input (`ValueError`) covers every equivalence class of median selection.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-binary-bug-diagnosis" type="describe" level="transfer" title="Diagnose a Broken Peak-Finder Loop">
+
+A function attempts to find a peak index in a unimodal array (strictly increasing then strictly decreasing) using:
+```python
+def bad_peak(arr):
+    lo, hi = 0, len(arr) - 1
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if arr[mid] < arr[mid + 1]:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+```
+Find the smallest array length and input that causes `bad_peak` to loop forever, and state the single-token fix.
+
+<ExerciseSolution hint="Try a 2-element increasing array [1, 5].">
+
+**Solution:**
+
+Smallest failing input: `arr = [1, 5]` ($n = 2$).
+Trace: `lo = 0, hi = 1 -> mid = 0`. Since `arr[0] = 1 < arr[1] = 5`, the buggy branch executes `lo = mid = 0`, leaving `(lo, hi) = (0, 1)` forever.
+**Fix:** Because `arr[mid] < arr[mid + 1]` rules out `mid` as a peak, update `lo = mid + 1`.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-delta-minimize" type="construct" level="synthesis" title="Delta Debugging Input Minimization">
+
+Suppose `parse_csv_line(line)` crashes on `"alpha,\"be,ta\",gamma,\"delta\\\",eps"`. Show how binary delta debugging isolates a minimal crashing substring in $O(\log k)$ test runs instead of checking all $2^k$ subsets.
+
+<ExerciseSolution hint="Split the input into halves; if either half alone crashes, discard the other half immediately.">
+
+**Solution:**
+
+1. Split the 5-token line into left half `"alpha,\"be,ta\""` and right half `"gamma,\"delta\\\",eps"`.
+2. Run the parser on each half independently:
+   - Left half parses cleanly (balanced quotes).
+   - Right half crashes! Discard the left half (halving the problem).
+3. Split the right half into `"gamma"` (passes) and `"\"delta\\\",eps"` (crashes).
+4. Split `"\"delta\\\",eps"` down to `"\"\\\""` (an escaped quote inside an unclosed string literal), isolating the minimal defect in $\lceil \log_2 n \rceil$ splits instead of brute-force subset enumeration.
+
+</ExerciseSolution>
+
+</Exercise>
+
+</ExerciseSet>
+
+## References & Further Reading
+
+* Guttag, J. V. (2021). *Introduction to Computation and Programming Using Python* (3rd ed.), Ch. 7–8. MIT Press.
+* Zeller, A. (2009). *Why Programs Fail: A Guide to Systematic Debugging* (2nd ed.). Morgan Kaufmann.
+* Meyer, B. (1997). *Object-Oriented Software Construction* (2nd ed.), Ch. 11: Design by Contract. Prentice Hall.
+* [Python 3 Documentation: Exceptions and Assertions](https://docs.python.org/3/tutorial/errors.html).

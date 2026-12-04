@@ -1,0 +1,291 @@
+---
+title: Trees, Graphs, and Traversal Invariants
+kind: lesson
+course: intro-programming-cs
+description: Binary search tree ordering invariants and skew degradation, adjacency list versus matrix graph representations, BFS shortest-hop optimality, and DFS cycle detection.
+estimatedMinutes: 480
+prerequisites:
+  - Structural recursion, linked queues, and hash sets
+  - Asymptotic bounds and loop invariants
+outcomes:
+  - Formulate the binary search tree ordering invariant and contrast balanced O(log n) height against skewed O(n) trees
+  - Select adjacency lists or adjacency matrices based on edge density |E| vs |V|^2 and lookup patterns
+  - Prove BFS unweighted shortest-path optimality via level induction and apply DFS three-color marking for cycle detection
+assessment: Prove why BFS discovers shortest unweighted paths, diagnose why DFS fails shortest-path queries, and detect directed cycles using three-color visitation states.
+omissions:
+  - Self-balancing AVL/red-black rotations and Dijkstra/Bellman-Ford weighted shortest paths belong to Algorithms.
+  - B+ tree page splits and disk-resident graph engines belong to Database Systems.
+---
+import MathStatement from '../../../components/MathStatement.astro';
+import MathProof from '../../../components/MathProof.astro';
+import Ref from '../../../components/Ref.astro';
+import Quiz from '../../../components/Quiz';
+import CodeRunner from '../../../components/CodeRunner';
+import CodeExercise from '../../../components/CodeExercise';
+import FillInExercise from '../../../components/FillInExercise';
+import CaseStudy from '../../../components/CaseStudy';
+import PlantUML from '../../../components/PlantUML.astro';
+import ExerciseSet from '../../../components/ExerciseSet.astro';
+import Exercise from '../../../components/Exercise.astro';
+import ExerciseSolution from '../../../components/ExerciseSolution.astro';
+import GraphTraversalPlayground from '../../../components/playgrounds/GraphTraversalPlayground';
+
+Inserting sorted keys `1, 2, 3, ..., n` into an unbalanced Binary Search Tree silently turns $O(\log n)$ lookups into an $O(n)$ linked-list scan. Likewise, choosing Depth-First Search instead of Breadth-First Search on an unweighted dependency network can report a 5-hop detour where a 2-hop route exists. Hierarchical and networked structures depend on explicit ordering invariants and frontier-queue disciplines.
+
+## Binary Search Trees and Structural Height
+
+A **Binary Search Tree (BST)** stores comparable keys across binary nodes (`key`, `left`, `right`) so every node acts as a partition pivot.
+
+{/* Source tracking: BST ordering invariant, BFS shortest-path proof, and DFS 3-color cycle marking synthesized from Cormen et al., Introduction to Algorithms (4th ed.), Ch. 12 and Ch. 20. */}
+
+<MathStatement id="bst-ordering-invariant" kind="invariant" title="Binary Search Tree Ordering Invariant">
+
+In a Binary Search Tree, for every node $x$: every key $k$ in <code>x.left</code> satisfies $k \lt \text{key}(x)$, and every key $k$ in <code>x.right</code> satisfies $k \gt \text{key}(x)$. Consequently, in-order traversal (<code>left</code>, <code>node</code>, <code>right</code>) visits all keys in ascending order.
+
+</MathStatement>
+
+**Worked Example 1 (Local-only BST counterexample).** Checking only `node.left.key < node.key < node.right.key` at each parent is **insufficient**! Consider root `10` with `right = 15`, and `15.left = 8`: locally `8 < 15` holds, yet `8` sits inside root `10`'s *right* subtree, violating <Ref id="bst-ordering-invariant" /> (`search(8)` from `10` turns left and misses `8`). Validating a BST recursively requires passing strict `(min_bound, max_bound)` intervals down the tree.
+
+**Skew Failure Mode:** An unbalanced BST over $n$ keys has height $h = \lfloor \log_2 n \rfloor$ when balanced, yet degrades to height $h = n - 1$ ($\Theta(n)$ search/insert) when keys arrive in sorted order `[1, 2, ..., n]`.
+
+<PlantUML code={`@startuml
+skinparam shadowing false
+rectangle "Root 10\\nbounds (-inf, +inf)" as R10 #EEF2FF
+rectangle "Left 5\\nbounds (-inf, 10)" as L5 #DCFCE7
+rectangle "Right 15\\nbounds (10, +inf)" as R15 #DCFCE7
+rectangle "INVALID 8\\n8 < 10 in right subtree!" as BAD #FEE2E2
+R10 --> L5 : "left"
+R10 --> R15 : "right"
+R15 --> BAD : "left violates (10, 15)"
+@enduml`} />
+
+## Graph Representations and Breadth-First Search
+
+A graph $G = (V, E)$ models arbitrary pairwise relations between $|V|$ vertices and $|E|$ edges. Two standard representations trade memory for adjacency speed:
+* **Adjacency List:** Array/dict mapping each $u \in V$ to a list of neighbors. Uses $\Theta(|V| + |E|)$ memory and iterates neighbors of $u$ in $\Theta(\deg(u))$ time—optimal for sparse graphs ($|E| \ll |V|^2$).
+* **Adjacency Matrix:** $|V| \times |V|$ boolean matrix $M[u][v]$. Tests edge $(u, v) \in E$ in $\Theta(1)$, yet requires $\Theta(|V|^2)$ memory and $\Theta(|V|)$ time just to enumerate $u$'s neighbors.
+
+<MathStatement id="bfs-shortest-path-theorem" kind="theorem" title="BFS Unweighted Shortest-Path Optimality" proofId="bfs-shortest-path-proof">
+
+Let $G = (V, E)$ be an unweighted graph and $s \in V$ a start vertex. Breadth-First Search (using a FIFO queue and marking vertices <code>seen</code> upon enqueue) visits every reachable vertex $v$ with <code>dist[v]</code> equal to $\delta(s, v)$, the minimum edge count from $s$ to $v$.
+
+</MathStatement>
+
+<MathProof id="bfs-shortest-path-proof" for="bfs-shortest-path-theorem" collapsible>
+
+Prove by induction on distance layer $d \ge 0$ that: (a) every vertex with $\delta(s, v) = d$ is enqueued before any vertex with $\delta(s, w) > d$, and (b) receives `dist[v] = d`.
+* **Base case ($d = 0$):** Only $s$ has $\delta(s, s) = 0$; $s$ is enqueued first with `dist[s] = 0`.
+* **Inductive step:** Assume all vertices at distance $\le d$ were enqueued in non-decreasing layer order with exact distances. Because the queue is FIFO, every vertex $u$ at distance $d$ is dequeued before any vertex at distance $d + 1$. Any vertex $v$ with $\delta(s, v) = d + 1$ has a shortest path ending in some edge $(u, v)$ where $\delta(s, u) = d$, and $v$ cannot have been marked `seen` at any distance $\le d$ (otherwise $\delta(s, v) \le d$). When the first such $u$ is popped, `seen` adds $v$ and assigns `dist[v] = dist[u] + 1 = d + 1`. ∎
+
+</MathProof>
+
+<GraphTraversalPlayground client:load />
+
+<CodeRunner
+  client:load
+  title="Verify BFS shortest-hop distances on a 7-vertex graph"
+  language="python"
+  code={`from collections import deque
+
+def bfs_distances(adj, start):
+    dist = {start: 0}
+    q = deque([start])
+    order = []
+    while q:
+        u = q.popleft()
+        order.append(u)
+        for v in adj[u]:
+            if v not in dist:
+                dist[v] = dist[u] + 1
+                q.append(v)
+    return order, dist
+
+graph = {
+    "A": ["B", "F"],
+    "B": ["A", "C"],
+    "C": ["B", "D"],
+    "D": ["C", "E"],
+    "E": ["D", "G"],
+    "F": ["A", "G"],
+    "G": ["E", "F"],
+}
+order, dist = bfs_distances(graph, "A")
+print("BFS order:", order)
+print("dist['G'] =", dist["G"], "dist['E'] =", dist["E"])`}
+  output={`BFS order: ['A', 'B', 'F', 'C', 'G', 'D', 'E']
+dist['G'] = 2 dist['E'] = 3`}
+/>
+
+<Quiz
+  client:load
+  title="Graph representations and BFS vs DFS properties"
+  question="Evaluate the following statements about BFS, DFS, and graph representations."
+  options={[
+    { id: '1', text: 'Marking a vertex visited only when popped from a BFS queue can enqueue the same vertex multiple times.', isCorrect: true },
+    { id: '2', text: 'On an unweighted graph, BFS finds shortest-hop paths in $\\Theta(|V| + |E|)$ time using an adjacency list.', isCorrect: true },
+    { id: '3', text: 'DFS tree depth from start vertex `s` always equals the shortest unweighted distance from `s`.', isCorrect: false },
+    { id: '4', text: 'An adjacency matrix uses $\\Theta(|V| + |E|)$ memory even on sparse graphs where $|E| = O(|V|)$.', isCorrect: false }
+  ]}
+  explanation="BFS must mark vertices `seen` (or `dist`) at enqueue time; marking only on pop allows two neighbors in the same layer to push the same successor twice. DFS commits down arbitrary branches and does not measure shortest paths, while an adjacency matrix always allocates |V|^2 cells."
+/>
+
+## Depth-First Search and Directed Cycle Detection
+
+To detect cycles in a directed graph (such as circular module imports or build dependencies), a single boolean `visited` set is **insufficient**: in a diamond DAG `A -> B`, `A -> C`, `B -> D`, `C -> D`, reaching already-visited `D` from `C` is a shared dependency, *not* a cycle!
+
+<MathStatement id="dag-cycle-theorem" kind="proposition" title="Three-Color Directed Cycle Criterion" proofId="dag-cycle-proof">
+
+Maintain three vertex states during directed DFS: <code>UNVISITED</code>, <code>ACTIVE</code> (on the active recursion stack), and <code>DONE</code> (all descendants explored). A directed graph has a cycle iff DFS traverses an edge $(u, v)$ where $v$ is <code>ACTIVE</code>.
+
+</MathStatement>
+
+<MathProof id="dag-cycle-proof" for="dag-cycle-theorem" collapsible>
+
+If DFS explores edge $(u, v)$ while $v$ is `ACTIVE`, then $v$ is an ancestor of $u$ on the current recursion stack, so a directed path $v \leadsto u$ exists; adding $(u, v)$ closes a directed cycle $v \leadsto u \to v$. Conversely, let $C$ be any directed cycle and let $v \in C$ be the first vertex of $C$ entered by DFS (turning `ACTIVE`). Because every vertex on $C$ is reachable from $v$ along $C$, DFS must explore the predecessor $u$ of $v$ on $C$ before $v$ finishes turning `DONE`, encountering back edge $(u, v)$ while $v$ is still `ACTIVE`. ∎
+
+</MathProof>
+
+<FillInExercise
+  client:load
+  title="Distinguish diamond DAG cross edges from back edges"
+  prompt={`In three-color directed DFS, encountering an edge $(u, v)$ where $v$ is [!blank!] proves a directed cycle exists, whereas encountering $v$ in state [!blank!] indicates a safe shared dependency (cross or forward edge).`}
+  answers={["ACTIVE", "DONE"]}
+  explanation="An ACTIVE vertex lies on the active call stack (an ancestor of u), closing a cycle. A DONE vertex has already finished all descendants and cannot reach u."
+/>
+
+<CaseStudy
+  client:load
+  title="Choosing a graph representation for a social-and-dependency network"
+  scenario="A package resolver tracks 50,000 software packages with an average of 6 dependencies per package (`|E| ≈ 300,000`). It runs cycle detection and topological dependency ordering at startup."
+  question="Which representation and traversal combination satisfies memory limits and detects circular dependencies accurately?"
+  options={[
+    { id: '1', text: 'Store a sparse adjacency list (`Theta(|V| + |E|)`) and run three-color DFS to detect `ACTIVE` back edges.', isCorrect: true },
+    { id: '2', text: 'Allocate a 50,000 x 50,000 boolean adjacency matrix and scan every row during BFS.', isCorrect: false },
+    { id: '3', text: 'Store an adjacency list and declare a cycle whenever DFS meets any already visited node.', isCorrect: false },
+    { id: '4', text: 'Run BFS from a single root package and assume any unreachable vertex is acyclic.', isCorrect: false }
+  ]}
+  explanation="A 50,000 x 50,000 matrix holds 2.5 billion entries (~2.5 GB+ just for booleans) and takes O(|V|^2) to traverse, whereas an adjacency list holds ~350,000 entries. Three-color DFS distinguishes `ACTIVE` cycles from harmless `DONE` diamond shares and checks every component."
+/>
+
+<CodeExercise
+  client:load
+  title="Complete bounded BST validation"
+  code={`def is_valid_bst(node, lo=float("-inf"), hi=float("inf")) -> bool:
+    if node is None:
+        return True
+    if not (lo < node.key < hi):
+        return False
+    return is_valid_bst(node.left, lo, [!blank!]) and is_valid_bst(node.right, node.key, hi)`}
+  answers={["node.key"]}
+  explanation="Descending into `node.left` tightens the upper bound to `node.key`, ensuring no descendant in the left subtree exceeds `node.key`."
+/>
+
+## Deliberate Omissions
+
+* **Shortest paths with weighted edges (Dijkstra, Bellman-Ford, A*):** Non-unit edge weights and priority-queue relaxation belong to Algorithms.
+* **Topological sort via Kahn's in-degree queue and Kosaraju/Tarjan SCCs:** Strongly connected component decomposition is covered in Graph Algorithms.
+
+## Exercises
+
+<ExerciseSet>
+
+<Exercise id="ex-bst-trace" type="verify" level="recall" title="Insert and Validate BST Bounds">
+
+Insert `[12, 5, 18, 2, 9, 15]` sequentially into an empty BST, state the `(lo, hi)` bounds passed to node `9` during `is_valid_bst`, and draw the insertion path for `13`.
+
+<ExerciseSolution hint="At root 12, turning left sets bounds (-inf, 12); turning right at 5 sets bounds (5, 12).">
+
+**Solution:**
+
+Tree edges: `12 -> left: 5, right: 18`; `5 -> left: 2, right: 9`; `18 -> left: 15`.
+* `is_valid_bst` calls node `9` with bounds `(5, 12)` (`5 < 9 < 12` holds).
+* Inserting `13`: `13 > 12` (right to `18`) $\to$ `13 < 18` (left to `15`) $\to$ `13 < 15` (placed as `15.left`).
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-bst-sorted-skew" type="negate" level="application" title="Counterexample: Degenerate Skewed BST">
+
+Compute the exact comparison count for inserting $[1, 2, \dots, n]$ into an unbalanced BST, and explain why random permutation avoids this pathologically.
+
+<ExerciseSolution hint="Inserting k finds a chain of k - 1 right pointers down to the tail.">
+
+**Solution:**
+
+Each insertion $k \in \{1, \dots, n\}$ compares against all $k - 1$ prior keys down the right spine, performing $\sum_{k=1}^n (k - 1) = \frac{n(n-1)}{2} = \Theta(n^2)$ total work and producing height $n - 1$. Randomizing insertion order yields expected height $O(\log n)$.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-dfs-cycle-code" type="construct" level="transfer" title="Three-Color Directed Cycle Detector">
+
+Implement `has_directed_cycle(adj)` over a dict mapping vertices to neighbor lists, iterating over *all* vertices so disconnected components containing cycles are never missed.
+
+<ExerciseSolution hint="Use state values 0 (UNVISITED), 1 (ACTIVE), 2 (DONE), and return True immediately if a neighbor has state 1.">
+
+**Solution:**
+
+```python
+def has_directed_cycle(adj):
+    state = {}  # absent/0: unvisited, 1: active, 2: done
+
+    def dfs(u):
+        state[u] = 1
+        for v in adj.get(u, ()):
+            st = state.get(v, 0)
+            if st == 1:
+                return True
+            if st == 0 and dfs(v):
+                return True
+        state[u] = 2
+        return False
+
+    return any(state.get(u, 0) == 0 and dfs(u) for u in adj)
+```
+Iterating `for u in adj` handles disconnected components, and `st == 1` detects back edges exclusively.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-bfs-bipartite" type="prove" level="synthesis" title="Two-Color Bipartiteness Proof via BFS Layers" challenge={true}>
+
+An undirected graph $G$ is **bipartite** iff its vertices can be partitioned into two sets $(L, R)$ with every edge crossing between $L$ and $R$ (equivalently, $G$ has no odd-length cycle). Prove that coloring each vertex by `dist[v] % 2` during BFS (<Ref id="bfs-shortest-path-theorem" />) succeeds iff $G$ is bipartite, failing only when an edge connects two vertices of the same parity (`dist[u] % 2 == dist[v] % 2`).
+
+<ExerciseSolution hint="Show that an edge (u, v) in the same BFS parity class closes a cycle of length (d(w, u) + d(w, v) + 1) where w is their lowest common ancestor in the BFS tree, which is odd!">
+
+**Proof:**
+
+1. If every edge $(u, v) \in E$ satisfies `dist[u] % 2 != dist[v] % 2` across every connected component, setting $L = \{v : \text{dist}[v] \text{ even}\}$ and $R = \{v : \text{dist}[v] \text{ odd}\}$ directly constructs a valid 2-coloring (bipartition).
+2. Conversely, suppose some edge $(u, v)$ satisfies `dist[u] % 2 == dist[v] % 2`. Let $w$ be the lowest common ancestor of $u$ and $v$ in the BFS discovery tree, at depth $k = \text{dist}[w]$. The tree path from $w$ to $u$ has length $\text{dist}[u] - k$, the tree path from $w$ to $v$ has length $\text{dist}[v] - k$, and adding edge $(u, v)$ forms a simple cycle of length:
+$$(\text{dist}[u] - k) + (\text{dist}[v] - k) + 1 = (\text{dist}[u] + \text{dist}[v]) - 2k + 1.$$
+Because $\text{dist}[u]$ and $\text{dist}[v]$ share the same parity, $\text{dist}[u] + \text{dist}[v]$ is even, making the cycle length **odd**! Since no bipartite graph can contain an odd cycle, $G$ is non-bipartite. ∎
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-sparse-vs-dense" type="describe" level="application" title="Edge-Density Crossover Between List and Matrix">
+
+Compare space and neighbor-iteration cost on a $10{,}000$-vertex graph when $|E| = 20{,}000$ (road network) versus $|E| = 40{,}000{,}000$ (dense similarity graph).
+
+<ExerciseSolution hint="Evaluate |V| + |E| versus |V|^2 = 10^8.">
+
+**Solution:**
+
+* **Sparse ($|E| = 20{,}000$):** Adjacency list stores ~50,000 references ($\Theta(|V| + |E|)$), while an adjacency matrix allocates $10^8$ entries (2,000x larger) and wastes $O(|V|)$ time per node scanning zeros.
+* **Dense ($|E| = 4 \times 10^7$):** Almost half of all $10^8$ pairs are edges; a compact bitset adjacency matrix uses ~12.5 MB and answers `(u, v) in E` in $O(1)$ without pointer overhead, beating object-heavy Python adjacency lists.
+
+</ExerciseSolution>
+
+</Exercise>
+
+</ExerciseSet>
+
+## References & Further Reading
+
+* Cormen, T. H., Leiserson, C. E., Rivest, R. L., & Stein, C. (2022). *Introduction to Algorithms* (4th ed.), Ch. 12, 20. MIT Press.
+* Guttag, J. V. (2021). *Introduction to Computation and Programming Using Python* (3rd ed.), Ch. 14. MIT Press.
+* [Python 3 Documentation: collections.deque](https://docs.python.org/3/library/collections.html#collections.deque).

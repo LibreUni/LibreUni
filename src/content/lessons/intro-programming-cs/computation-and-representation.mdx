@@ -1,0 +1,299 @@
+---
+title: Computation, State, and Discrete Representation
+kind: lesson
+course: intro-programming-cs
+description: Formal models of computation, Python object binding and expression evaluation, integer representation, and IEEE-754 binary64 floating-point precision bounds.
+estimatedMinutes: 420
+prerequisites:
+  - Secondary-school algebra with exponents, base-10 polynomials, and inequalities
+  - Elementary propositional logic (conjunction, disjunction, negation)
+outcomes:
+  - Distinguish stored-program computational models from fixed-function calculators and trace expression reduction to canonical values
+  - Convert between binary and decimal positional encodings and explain arbitrary-precision integers versus fixed-width overflow
+  - Calculate IEEE-754 binary64 machine epsilon and ULP spacing at a given exponent and predict absorption and cancellation failures
+assessment: Derive the exact ULP spacing at a binary64 exponent, prove why a decimal fraction lacks a finite binary expansion, and select exact rational or decimal representations when equality invariants are required.
+omissions:
+  - Hardware logic gates, two's-complement adder circuits, and RISC-V machine encodings belong to Computer Architecture.
+  - Real-number completeness and epsilon-delta analysis belong to Introduction to Calculus.
+---
+import MathStatement from '../../../components/MathStatement.astro';
+import MathProof from '../../../components/MathProof.astro';
+import Ref from '../../../components/Ref.astro';
+import Quiz from '../../../components/Quiz';
+import CodeRunner from '../../../components/CodeRunner';
+import CodeExercise from '../../../components/CodeExercise';
+import FillInExercise from '../../../components/FillInExercise';
+import CaseStudy from '../../../components/CaseStudy';
+import PlantUML from '../../../components/PlantUML.astro';
+import ExerciseSet from '../../../components/ExerciseSet.astro';
+import Exercise from '../../../components/Exercise.astro';
+import ExerciseSolution from '../../../components/ExerciseSolution.astro';
+import NumericPrecisionPlayground from '../../../components/playgrounds/NumericPrecisionPlayground';
+
+A financial ledger settles three invoices of 0.10 USD, 0.20 USD, and -0.30 USD and checks `balance == 0.0`. In standard IEEE-754 floating-point arithmetic, `0.1 + 0.2 - 0.3` evaluates to `5.551115123125783e-17`, failing the equality invariant and rejecting a balanced settlement. The discrepancy is not a hardware defect: it is a mathematical consequence of representing uncountably many real numbers inside finite binary bit strings.
+
+Understanding programming from first principles begins with two foundations: how a machine transitions through discrete states by evaluating expressions and binding names, and how every numeric value maps onto an exact or rounded bit encoding.
+
+## Computational Models and State Transitions
+
+A fixed-function calculator wires one circuit per operation and cannot reconfigure itself. A **stored-program computer** stores both data and instructions in memory, repeatedly fetching, decoding, and executing steps over an explicit state.
+
+{/* Source tracking: Stored-program abstraction and evaluation rules synthesized from Guttag, Ch. 1–2, and Abelson & Sussman, SICP Ch. 1.1. */}
+
+<MathStatement id="state-transition-system" kind="definition" title="Deterministic State-Transition Computation">
+
+A **deterministic computation** is a tuple $(S, \Sigma_0, \delta, F)$ where $S$ is a countable set of machine states (bindings from identifiers to values plus the active program point), $\Sigma_0 \subseteq S$ is the set of valid initial states, $\delta: S \to S$ is a total transition function advancing one step, and $F \subseteq S$ is the set of halting states satisfying $\delta(s) = s$ for all $s \in F$.
+
+</MathStatement>
+
+Three boundaries govern this definition:
+* **Determinism:** Given a fixed state $s \in S$, $\delta(s)$ produces one unique successor state. Nondeterministic I/O or thread interleavings require generalizing $\delta$ to a relation.
+* **Totality versus non-termination:** Even when $\delta$ is defined at every state, an initial state $s_0 \in \Sigma_0$ may generate an infinite sequence $s_0, s_1, s_2, \dots$ that never enters $F$.
+* **Binding versus mathematical equality:** In Python, `x = x + 1` is not an algebraic equation; it evaluates the right-hand expression in the current state $s_t$ to obtain a value $v$, then constructs $s_{t+1}$ by binding the name `x` to $v$.
+
+<PlantUML code={`@startuml
+skinparam shadowing false
+skinparam monochrome false
+rectangle "Source Expression\\n2 * (3 + 4)" as SRC #EEF2FF
+rectangle "Inner Redex\\n3 + 4 -> 7" as RED #E0F2FE
+rectangle "Outer Redex\\n2 * 7 -> 14" as OUT #DCFCE7
+rectangle "Environment Binding\\nx -> int(14)" as ENV #FEF3C7
+SRC --> RED : "evaluate operands"
+RED --> OUT : "apply operator *"
+OUT --> ENV : "bind name x"
+@enduml`} />
+
+**Worked Example 1 (Applicative-order expression reduction and rebinding).** Trace `a = 5; b = a * 2; a = a + 3` starting from the empty environment $\{\}$:
+1. Evaluate literal `5` to `int(5)` and bind `a`: state $s_1 = \{a \mapsto 5\}$.
+2. Evaluate `a * 2` in $s_1$: look up `a` ($\to 5$), evaluate `2` ($\to 2$), apply multiplication ($\to 10$), bind `b`: $s_2 = \{a \mapsto 5, b \mapsto 10\}$.
+3. Evaluate `a + 3` in $s_2$ ($\to 5 + 3 = 8$), then rebind `a`: $s_3 = \{a \mapsto 8, b \mapsto 10\}$. Notice `b` remains `10` because `b` holds the evaluated integer object, not a symbolic formula referencing `a`.
+
+**Counterexample (Unbound read before assignment).** Evaluating `y = x + 1` when `x` is absent from the current environment raises `NameError` because the lookup rule has no binding for `x`; evaluation halts in an error state before any rebinding occurs.
+
+<Quiz
+  client:load
+  title="Expression evaluation and binding semantics"
+  question="Evaluate the following statements about executing `x = 4; y = x + 1; x = 10` in Python."
+  options={[
+    { id: 'a', text: 'After all three statements run, `y` remains bound to integer `5`.', isCorrect: true },
+    { id: 'b', text: 'Evaluating `x + 1` happens before binding `y` to the result.', isCorrect: true },
+    { id: 'c', text: 'Rebinding `x = 10` automatically updates `y` to `11`.', isCorrect: false },
+    { id: 'd', text: 'The statement `x = 10` mutates the integer object `4` into `10`.', isCorrect: false }
+  ]}
+  explanation="Python evaluates the right-hand side completely before updating the name-to-object binding. Integers are immutable objects; rebinding `x = 10` redirects the name `x` to a new object without altering `y` or the integer `4`."
+/>
+
+## Positional Number Systems and Integer Representation
+
+Every integer written in base $b \ge 2$ encodes a finite polynomial in powers of $b$. Because digital memory cells distinguish two stable states ($0$ and $1$), computers encode data using base $b = 2$ (binary).
+
+<MathStatement id="positional-representation" kind="definition" title="Positional Base-b Representation">
+
+For an integer base $b \ge 2$ and digit sequence $(d_{k-1} d_{k-2} \dots d_1 d_0)_b$ with $d_i \in \{0, 1, \dots, b-1\}$, the represented non-negative integer is:
+
+$$N = \sum_{i=0}^{k-1} d_i b^i.$$
+
+For a fractional expansion $(0.d_{-1} d_{-2} \dots)_b$, the represented real value is the convergent series $\sum_{j=1}^{\infty} d_{-j} b^{-j}$.
+
+</MathStatement>
+
+Python's `int` type implements **arbitrary-precision** integers: when a value exceeds a single 64-bit machine word, the interpreter allocates additional base-$2^{30}$ digits dynamically. By contrast, fixed-width $w$-bit unsigned integers represent strictly $\{0, 1, \dots, 2^w - 1\}$ modulo $2^w$.
+
+<MathStatement id="terminating-expansion-theorem" kind="theorem" title="Terminating Base-b Fractions" proofId="terminating-expansion-proof" dependsOn={[{ id: 'positional-representation' }]}>
+
+A reduced rational number $\frac{p}{q} \in (0, 1)$ with $\gcd(p, q) = 1$ has a finite (terminating) expansion in base $b$ if and only if every prime factor of $q$ divides $b$.
+
+</MathStatement>
+
+<MathProof id="terminating-expansion-proof" for="terminating-expansion-theorem" collapsible>
+
+Suppose $\frac{p}{q}$ terminates after $k$ base-$b$ fractional digits. Multiplying by $b^k$ shifts every digit into the integer part, so $\frac{p \cdot b^k}{q} = m \in \mathbb{Z}$. Thus $q$ divides $p \cdot b^k$. Because $\gcd(p, q) = 1$, Euclid's lemma implies $q \mid b^k$, so every prime divisor of $q$ must divide $b$.
+
+Conversely, if every prime factor of $q$ divides $b$, then there exists an integer $k \ge 1$ and integer $c \ge 1$ such that $b^k = c \cdot q$. Then $\frac{p}{q} = \frac{p c}{b^k}$, and writing $p c$ in base $b$ produces at most $k$ fractional digits after dividing by $b^k$. ∎
+
+</MathProof>
+
+**Worked Example 2 (Why `0.1` repeats infinitely in binary).** In base $b = 10 = 2 \cdot 5$, $\frac{1}{10}$ terminates immediately as $(0.1)_{10}$. In binary ($b = 2$), the prime factors of $q = 10$ are $2$ and $5$, and $5 \nmid 2$. By <Ref id="terminating-expansion-theorem" />, $\frac{1}{10}$ cannot terminate in base $2$. Long division by $2$ yields the periodic binary expansion:
+
+$$\frac{1}{10} = (0.0001100110011\dots)_2 = 2^{-4} \sum_{m=0}^{\infty} \left(\frac{3}{16}\right)^m \cdot \dots \text{ (repeating block } 0011\text{)}.$$
+
+<FillInExercise
+  client:load
+  title="Determine whether a rational terminates in binary"
+  prompt={`By the Terminating Base-$b$ Fractions theorem, a reduced fraction $\\frac{p}{q}$ terminates in base $2$ if and only if $q$ is a power of [!blank!]. Consequently, $\\frac{3}{8}$ terminates in binary, whereas $\\frac{1}{5}$ is [!blank!] in binary.`}
+  answers={["2", ["non-terminating", "infinite", "periodic", "repeating"]]}
+  explanation="For base b = 2, the only prime factor of b is 2, so q must have no odd prime factors (q = 2^k). Since 5 does not divide 2, 1/5 has an infinite repeating binary expansion (0.00110011...)_2."
+/>
+
+## IEEE-754 Binary64 Floating-Point Arithmetic
+
+Because memory is finite, scientific and general-purpose languages represent real numbers using the **IEEE-754 binary64** (`float` in Python, `double` in C) format, packing sign, exponent, and normalized significand into 64 bits.
+
+{/* Source tracking: IEEE-754 binary64 layout and ULP spacing synthesized from Goldberg, "What Every Computer Scientist Should Know About Floating-Point Arithmetic" (ACM Computing Surveys, 1991). */}
+
+<MathStatement id="ieee754-binary64" kind="definition" title="IEEE-754 Binary64 Encoding and ULP">
+
+A normal **IEEE-754 binary64** value encodes a real number using 1 sign bit $s \in \{0, 1\}$, an 11-bit biased exponent $e \in \{1, \dots, 2046\}$ (unbiased $E = e - 1023$), and a 52-bit explicit fraction $f = \sum_{j=1}^{52} b_j 2^{-j}$:
+
+$$x = (-1)^s \cdot (1 + f) \cdot 2^{e - 1023}.$$
+
+The **unit in the last place** at exponent $E$ is $\text{ULP}(x) = 2^{E - 52}$, and **machine epsilon** is $\varepsilon_{\text{mach}} = 2^{-52} \approx 2.22 \times 10^{-16}$.
+
+</MathStatement>
+
+Notice how the spacing between consecutive representable floats grows exponentially with $|x|$:
+* Near $x = 1 = 2^0$, $\text{ULP}(1) = 2^{-52} \approx 2.22 \times 10^{-16}$.
+* Near $x = 2^{53} \approx 9.007 \times 10^{15}$, $\text{ULP}(2^{53}) = 2^{53 - 52} = 2^1 = 2.0$. Every odd integer above $2^{53}$ is unrepresentable in `float`!
+
+<NumericPrecisionPlayground client:load />
+
+**Worked Example 3 (Absorption and exact integer ceiling).** Compute $(2^{53} + 1.0) - 2^{53}$ in Python `float`. At $2^{53}$, $E = 53$ so $\text{ULP}(2^{53}) = 2^{53-52} = 2$. The nearest representable numbers are $2^{53}$ (even significand LSB $0$) and $2^{53} + 2$ (odd significand LSB $1$). The exact sum $2^{53} + 1$ lies halfway between them; round-to-nearest-ties-to-even rounds down to $2^{53}$, so `(2**53 + 1.0) - 2**53` evaluates to `0.0`, absorbing `1.0` completely.
+
+<CodeRunner
+  client:load
+  title="Verify binary64 precision limits versus Decimal and math.isclose"
+  language="python"
+  code={`import math
+from decimal import Decimal
+
+print("0.1 + 0.2 =", f"{0.1 + 0.2:.17g}")
+print("0.1 + 0.2 == 0.3 ->", 0.1 + 0.2 == 0.3)
+print("(1e16 + 1.0) - 1e16 =", (1e16 + 1.0) - 1e16)
+print("Decimal('0.1') + Decimal('0.2') =", Decimal('0.1') + Decimal('0.2'))
+print("isclose(0.1+0.2, 0.3) ->", math.isclose(0.1 + 0.2, 0.3, rel_tol=1e-9))`}
+  output={`0.1 + 0.2 = 0.30000000000000004
+0.1 + 0.2 == 0.3 -> False
+(1e16 + 1.0) - 1e16 = 0.0
+Decimal('0.1') + Decimal('0.2') = 0.3
+isclose(0.1+0.2, 0.3) -> True`}
+/>
+
+<CaseStudy
+  client:load
+  title="Selecting numeric types for a billing engine"
+  scenario="A payment settlement microservice tracks currency balances in cents and applies percentage tax rates. An engineer suggests storing all ledger totals in IEEE-754 float64 and comparing reconciled balances with `total == 0.0`."
+  question="Which representation and comparison policy prevents rounding drift in financial accounting?"
+  options={[
+    { id: '1', text: 'Store integer minor units (cents) or fixed-scale Decimal values and round explicitly at tax boundaries.', isCorrect: true },
+    { id: '2', text: 'Store raw binary64 floats and replace `==` with an arbitrary `1e-2` tolerance.', isCorrect: false },
+    { id: '3', text: 'Use binary64 floats because 53 bits of significand guarantee exact decimal cents forever.', isCorrect: false },
+    { id: '4', text: 'Convert amounts to float32 to reduce memory bandwidth without changing decimal exactness.', isCorrect: false }
+  ]}
+  explanation="Decimal fractions such as 0.10 or 0.01 lack finite binary representations, so binary64 accumulates rounding error across additions and breaks exact balance checks. Integer minor units (Python arbitrary-precision int) or Decimal with explicit rounding rules guarantee exact base-10 arithmetic."
+/>
+
+## Deliberate Omissions
+
+* **Hardware integer ALU and two's-complement adder gates:** Fixed-width integer hardware arithmetic, carry propagation, and IEEE-754 hardware rounding circuits are covered in Computer Architecture.
+* **Subnormal gradual underflow and NaN payloads:** Detailed bit-level NaN propagation tables and extended 80-bit/128-bit formats are omitted from this introductory treatment.
+
+## Exercises
+
+<ExerciseSet>
+
+<Exercise id="ex-binary-conversion" type="verify" level="recall" title="Binary-to-Decimal and Rational Terminability">
+
+Convert $(101101.101)_2$ to exact decimal, and determine without dividing which of $\frac{7}{16}$, $\frac{5}{12}$, and $\frac{9}{40}$ terminate in base $2$.
+
+<ExerciseSolution hint="Sum powers of 2 from 2^5 down to 2^-3; then factor each denominator into primes and apply the Terminating Base-b Fractions theorem.">
+
+**Solution:**
+
+1. Positional evaluation:
+$$(101101.101)_2 = 2^5 + 2^3 + 2^2 + 2^0 + 2^{-1} + 2^{-3} = 32 + 8 + 4 + 1 + 0.5 + 0.125 = 45.625.$$
+
+2. Prime factorization of denominators (<Ref id="terminating-expansion-theorem" />):
+- $\frac{7}{16}$: $16 = 2^4$ has only prime factor $2 \implies$ **terminates** ($0.0111_2$).
+- $\frac{5}{12}$: $12 = 2^2 \cdot 3$ has odd prime factor $3 \implies$ **non-terminating** in binary.
+- $\frac{9}{40}$: $40 = 2^3 \cdot 5$ has odd prime factor $5 \implies$ **non-terminating** in binary.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-ulp-threshold" type="verify" level="application" title="First Unrepresentable Positive Integer in Binary64">
+
+Using <Ref id="ieee754-binary64" />, determine the exact spacing $\text{ULP}(x)$ on $[2^{52}, 2^{53})$ and $[2^{53}, 2^{54})$, and prove that $2^{53} + 1$ is the smallest positive integer that cannot be represented exactly in IEEE-754 binary64.
+
+<ExerciseSolution hint="Compute 2^(E-52) for E = 52 and E = 53.">
+
+**Solution:**
+
+1. For $x \in [2^{52}, 2^{53})$, the unbiased exponent is $E = 52$, so $\text{ULP}(x) = 2^{52-52} = 1$. Every integer in $[0, 2^{53}]$ is representable because $2^{53}$ itself has $E = 53, f = 0$.
+2. For $x \in [2^{53}, 2^{54})$, $E = 53$, so $\text{ULP}(x) = 2^{53-52} = 2$. Representable values advance by steps of $2$: $2^{53}, 2^{53} + 2, 2^{53} + 4, \dots$.
+3. Therefore $2^{53} + 1 = 9{,}007{,}199{,}254{,}740{,}993$ sits strictly between two consecutive floats and is the smallest positive integer omitted by binary64.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-float-associativity" type="construct" level="application" title="Construct a Non-Associative Floating-Point Triple">
+
+Construct concrete Python `float` values $(a, b, c)$ such that `(a + b) + c != a + (b + c)` using power-of-two operands, and explain the exact rounding step that separates them.
+
+<ExerciseSolution hint="Pair a large power of two like 2.0**53 with two copies of 1.0.">
+
+**Solution:**
+
+Take $a = 2^{53}$, $b = 1.0$, $c = 1.0$:
+- `(a + b) + c`: first `2**53 + 1.0` rounds to `2**53` (tie-to-even), then `2**53 + 1.0` rounds again to `2**53`.
+- `a + (b + c)`: first `1.0 + 1.0 = 2.0` (exact), then `2**53 + 2.0` is an exact representable float with $\text{ULP}(2^{53}) = 2$.
+
+Thus `(2.0**53 + 1.0) + 1.0 == 2.0**53` while `2.0**53 + (1.0 + 1.0) == 2.0**53 + 2.0`.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-kahan-compensation" type="formalise" level="transfer" title="Catastrophic Cancellation in Quadratic Roots">
+
+Consider solving $x^2 - 10^8 x + 1 = 0$ using the standard quadratic formula $x_2 = \frac{-b - \sqrt{b^2 - 4ac}}{2a}$ in binary64. Explain why the naive formula loses accuracy on the smaller root and rewrite $x_2$ algebraically without subtraction of nearly equal terms.
+
+<ExerciseSolution hint="Rationalize the numerator or apply Vieta's product formula x1 * x2 = c / a.">
+
+**Solution:**
+
+With $a = 1, b = -10^8, c = 1$, $\sqrt{b^2 - 4ac} = \sqrt{10^{16} - 4} \approx 10^8$. Computing $-b - \sqrt{b^2 - 4ac} = 10^8 - \sqrt{10^{16} - 4}$ subtracts two numbers agreeing to 16 decimal digits, destroying nearly all 53 significand bits (in fact `1e16 - 4.0 == 1e16` in binary64, collapsing the naive root to `0.0`!).
+
+Computing the larger root first without cancellation gives $x_1 = \frac{-b + \sqrt{b^2 - 4ac}}{2a} \approx 10^8$, and Vieta's identity $x_1 x_2 = \frac{c}{a}$ yields the cancellation-free formula:
+
+$$x_2 = \frac{c}{a \, x_1} \approx 10^{-8}.$$
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-code-decimal-safe" type="tool" level="application" title="Exact Financial Sum Verification">
+
+Complete the Python function using `Decimal` from string inputs so that rounding drift from binary64 literals is avoided.
+
+<CodeExercise
+  client:load
+  title="Exact decimal summation"
+  code={`from decimal import Decimal
+
+def exact_zero_balance(entries: list[str]) -> bool:
+    total = Decimal("0")
+    for item in entries:
+        total += [!blank!](item)
+    return total == Decimal("0")`}
+  answers={["Decimal"]}
+  explanation="Constructing Decimal from strings ('0.10', '-0.10') parses base-10 digits directly without intermediate binary64 rounding."
+/>
+
+<ExerciseSolution hint="Convert each string entry with Decimal(item) rather than Decimal(float(item)).">
+
+Calling `Decimal(item)` parses the base-10 string directly. Passing a `float` such as `Decimal(0.1)` would capture the already-rounded binary64 approximation `0.10000000000000000555...` instead of exact `0.1`.
+
+</ExerciseSolution>
+
+</Exercise>
+
+</ExerciseSet>
+
+## References & Further Reading
+
+* Guttag, J. V. (2021). *Introduction to Computation and Programming Using Python* (3rd ed.), Ch. 1–3. MIT Press.
+* Abelson, H., & Sussman, G. J. (1996). *Structure and Interpretation of Computer Programs* (2nd ed.), §1.1. MIT Press.
+* Goldberg, D. (1991). [What Every Computer Scientist Should Know About Floating-Point Arithmetic](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html). *ACM Computing Surveys*, 23(1), 5–48.
+* [Python 3 Documentation: Floating-Point Arithmetic Issues and Limitations](https://docs.python.org/3/tutorial/floatingpoint.html) (PSF License).

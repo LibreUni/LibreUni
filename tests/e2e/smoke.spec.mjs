@@ -122,7 +122,7 @@ test.describe('production smoke checks', () => {
   test('catalog exposes active courses and excludes archived routes', async ({ page, request }) => {
     await page.goto('http://127.0.0.1:4321/courses.html', { waitUntil: 'domcontentloaded' });
     const cards = page.locator('.course-card');
-    await expect(cards).toHaveCount(4);
+    await expect(cards).toHaveCount(5);
     await expect(page.locator('body')).not.toContainText(/Algorithms|Data Structures|Software Engineering/i);
     for (const retired of ['algorithms', 'data-structures', 'software-engineering']) {
       const response = await request.get(`http://127.0.0.1:4321/courses/${retired}.html`);
@@ -140,6 +140,7 @@ test.describe('production smoke checks', () => {
     await expect(page.locator('#machine')).toBeVisible();
     await expect(page.locator('#kernel')).toBeVisible();
     await expect(page.locator('#data')).toBeVisible();
+    await expect(page.getByRole('link', { name: /Introduction to Programming & Computer Science/i })).toHaveAttribute('href', /intro-programming-cs/);
     await expect(page.getByRole('link', { name: /Introduction to Calculus/i })).toHaveAttribute('href', /calculus-intro/);
     await expect(page.getByRole('link', { name: /Computer Architecture/i })).toHaveAttribute('href', /computer-architecture/);
     await expect(page.getByRole('link', { name: /Operating Systems Engineering/i })).toHaveAttribute('href', /operating-systems/);
@@ -335,7 +336,7 @@ test.describe('production smoke checks', () => {
   test('active-course visuals and math are rendered, not leaked source', async ({ page }) => {
     test.setTimeout(180_000);
     const activeLessons = LESSON_ROUTES.filter((lesson) =>
-      /\/lessons\/(calculus-intro|computer-architecture|operating-systems|database-systems)\//.test(lesson.url)
+      /\/lessons\/(calculus-intro|computer-architecture|operating-systems|database-systems|intro-programming-cs)\//.test(lesson.url)
     );
     const failures = [];
     for (const lesson of activeLessons) {
@@ -647,4 +648,22 @@ test('interactive FillInExercise and CodeExercise blanks enable verification and
   await expect(codeCheck).toBeEnabled();
   await codeCheck.click();
   await expect(darbouxCard).toContainText(/All tokens verified/i);
+});
+
+test('Introduction to Programming & CS course overview, playground, and practice workshop render and function', async ({ page }) => {
+  await page.goto('/courses/intro-programming-cs.html', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByRole('heading', { name: /Introduction to Programming & Computer Science/i })).toBeVisible();
+
+  await page.goto('/lessons/intro-programming-cs/control-flow-and-loop-invariants.html', { waitUntil: 'networkidle' });
+  const playground = page.locator('.interactive-playground').first();
+  await expect(playground).toBeVisible();
+  const buggyToggle = playground.getByLabel(/Use buggy update/i);
+  await buggyToggle.check();
+  await playground.getByRole('button', { name: '89', exact: true }).click();
+  await expect(playground).toContainText(/non-terminating loop detected/i);
+
+  await page.goto('/lessons/intro-programming-cs/programming-cs-practice.html', { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: /Generate/i }).click();
+  await expect(page.locator('article')).toContainText(/Show Hint|Show Solution|Key Answer/i);
+  await expect(page.locator('.katex-error')).toHaveCount(0);
 });

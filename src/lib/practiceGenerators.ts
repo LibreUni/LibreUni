@@ -2,8 +2,9 @@ export type CalculusTopicId = 'limits' | 'derivatives' | 'integrals' | 'approxim
 export type DatabaseTopicId = 'relational-algebra' | 'functional-dependencies' | 'query-cost' | 'transactions-concurrency' | 'recovery-logging';
 export type ArchitectureTopicId = 'representation' | 'pipeline-hazards' | 'cache-amat' | 'instruction-datapath';
 export type OperatingSystemsTopicId = 'cpu-scheduling' | 'virtual-memory' | 'concurrency-deadlock' | 'storage-filesystems';
+export type IntroProgrammingCSTopicId = 'representation-state' | 'invariants-tracing' | 'recursion-recurrences' | 'data-structures' | 'sorting-graphs';
 
-export type TopicId = CalculusTopicId | DatabaseTopicId | ArchitectureTopicId | OperatingSystemsTopicId | string;
+export type TopicId = CalculusTopicId | DatabaseTopicId | ArchitectureTopicId | OperatingSystemsTopicId | IntroProgrammingCSTopicId | string;
 export type DifficultyLevel = 'foundational' | 'intermediate' | 'advanced';
 
 export interface CourseTopic {
@@ -34,6 +35,14 @@ export function getCourseTopics(courseId?: string): CourseTopic[] {
         { id: 'virtual-memory', name: 'Virtual Memory & Page Tables' },
         { id: 'concurrency-deadlock', name: 'Concurrency & Deadlock' },
         { id: 'storage-filesystems', name: 'Storage & File Systems' },
+      ];
+    case 'intro-programming-cs':
+      return [
+        { id: 'representation-state', name: 'Representation & IEEE-754 Precision' },
+        { id: 'invariants-tracing', name: 'Loop Invariants & Search Bounds' },
+        { id: 'recursion-recurrences', name: 'Recursion & Master Recurrences' },
+        { id: 'data-structures', name: 'Dynamic Arrays & Hash Tables' },
+        { id: 'sorting-graphs', name: 'Sorting Bounds & Graph Search' },
       ];
     case 'calculus-intro':
     default:
@@ -977,6 +986,173 @@ export const QUESTION_TEMPLATES: QuestionTemplate[] = [
       };
     },
   },
+
+  // =============================================================
+  // Introduction to Programming & Computer Science Templates
+  // =============================================================
+  {
+    templateId: 'pcs-ieee754-ulp',
+    courseId: 'intro-programming-cs',
+    topicId: 'representation-state',
+    topicName: 'Representation & IEEE-754 Precision',
+    difficulty: 'foundational',
+    generate: () => {
+      const k = randomChoice([53, 54, 55, 56]);
+      const pShift = k - 52;
+      const ulp = Math.pow(2, pShift);
+      const delta = ulp / 2;
+      const halfPower = pShift - 1;
+      const roundEvenSum = `2^{${k}}`;
+
+      return {
+        templateId: 'pcs-ieee754-ulp',
+        topicId: 'representation-state',
+        topicName: 'Representation & IEEE-754 Precision',
+        difficulty: 'foundational',
+        title: 'IEEE-754 Binary64 Spacing and Tie-to-Even Absorption',
+        questionMath: `Consider IEEE-754 double-precision (binary64) arithmetic, which allocates $52$ explicit fraction bits ($53$ bits of significand precision including the implicit leading $1$).\n\n1. Compute the spacing $\\text{ULP}(2^{${k}})$ between $x = 2^{${k}}$ and the next strictly larger representable binary64 number.\n2. Evaluate the rounded binary64 sum $x \\oplus 2^{${halfPower}}$ under round-to-nearest-ties-to-even.`,
+        hints: [
+          `At $x = 2^{${k}}$, the unbiased exponent is $E = ${k}$, so the least significant bit of the $53$-bit significand carries weight $2^{E - 52}$.`,
+          `Notice that $2^{${halfPower}} = \\frac{1}{2}\\,\\text{ULP}(2^{${k}})$ places the exact sum halfway between $2^{${k}}$ (whose LSB is $0$, even) and $2^{${k}} + ${ulp}$ (whose LSB is $1$, odd).`,
+        ],
+        solutionMath: `1. **ULP Spacing at $2^{${k}}$:**\nSince $x = 1.0 \\times 2^{${k}}$, the $52$ fraction bits represent multiples of $2^{-52} \\cdot 2^{${k}} = 2^{${pShift}}$:\n$$\\text{ULP}(2^{${k}}) = 2^{${k} - 52} = 2^{${pShift}} = ${ulp}$$\n\n2. **Tie-to-Even Rounding of $2^{${k}} + 2^{${halfPower}}$:**\nThe exact value $2^{${k}} + ${delta}$ sits exactly halfway between the adjacent binary64 floats $2^{${k}}$ and $2^{${k}} + ${ulp}$. Because $2^{${k}}$ has trailing significand bit $0$ (even), round-to-nearest-ties-to-even rounds down:\n$$2^{${k}} \\oplus 2^{${halfPower}} = ${roundEvenSum}$$`,
+        keyAnswer: `$\\text{ULP} = ${ulp}$, sum $= ${roundEvenSum}$`,
+      };
+    },
+  },
+
+  {
+    templateId: 'pcs-loop-search-bounds',
+    courseId: 'intro-programming-cs',
+    topicId: 'invariants-tracing',
+    topicName: 'Loop Invariants & Search Bounds',
+    difficulty: 'foundational',
+    generate: () => {
+      const m = randomChoice([5, 6, 7, 8, 9]);
+      const n = Math.pow(2, m) - 1;
+      const a = randomChoice([144, 180, 210, 252]);
+      const b = randomChoice([55, 72, 84, 98]);
+      let x = a;
+      let y = b;
+      let steps = 0;
+      while (y !== 0) {
+        const r = x % y;
+        x = y;
+        y = r;
+        steps += 1;
+      }
+
+      return {
+        templateId: 'pcs-loop-search-bounds',
+        topicId: 'invariants-tracing',
+        topicName: 'Loop Invariants & Search Bounds',
+        difficulty: 'foundational',
+        title: 'Binary Search Probe Bound and Euclidean GCD Invariant',
+        questionMath: `1. What is the exact maximum number of midpoint comparisons made by standard closed-interval binary search on a sorted array of $n = ${n}$ distinct elements before either locating the target or emptying the interval?\n2. Trace Euclid's algorithm $\\gcd(${a}, ${b})$ using the loop invariant $\\gcd(x, y) = \\gcd(${a}, ${b})$ and state the final greatest common divisor and number of modulo steps.`,
+        hints: [
+          `For $n = 2^{${m}} - 1$, the initial interval length is $2^{${m}} - 1$. Each non-matching probe shrinks the remaining half to at most $2^{k-1} - 1$.`,
+          `At each iteration of Euclid's algorithm, replace $(x, y)$ with $(y, x \\bmod y)$ until $y = 0$.`,
+        ],
+        solutionMath: `1. **Worst-Case Binary Search Probes:**\nStarting with interval size $n = 2^{${m}} - 1$, each iteration removes the midpoint and at least half of the remaining elements, leaving size at most $2^{${m}-1} - 1$ after 1 probe, and $0$ after $${m}$ probes:\n$$\\lfloor \\log_2(${n}) \\rfloor + 1 = ${m}$$\n\n2. **Euclidean GCD Trace:**\nIterating $(x, y) \\leftarrow (y, x \\bmod y)$ preserves $\\gcd(x, y) = \\gcd(${a}, ${b})$ at every step and terminates in $${steps}$ modulo step(s) with $y = 0$ and $x = ${x}$.`,
+        keyAnswer: `$${m}$ probes; $\\gcd(${a}, ${b}) = ${x}$ ($${steps}$ steps)`,
+      };
+    },
+  },
+
+  {
+    templateId: 'pcs-master-recurrence',
+    courseId: 'intro-programming-cs',
+    topicId: 'recursion-recurrences',
+    topicName: 'Recursion & Master Recurrences',
+    difficulty: 'intermediate',
+    generate: () => {
+      const variants = [
+        { a: 4, b: 2, d: 1, crit: '2', caseNum: 1, bound: 'n^2', reason: 'a = 4 > b^d = 2^1 = 2, \\text{ so leaf work dominates}' },
+        { a: 4, b: 2, d: 2, crit: '2', caseNum: 2, bound: 'n^2 \\log n', reason: 'a = 4 = b^d = 2^2 = 4, \\text{ so every level contributes equally}' },
+        { a: 2, b: 2, d: 2, crit: '1', caseNum: 3, bound: 'n^2', reason: 'a = 2 < b^d = 2^2 = 4, \\text{ so root combine work dominates}' },
+        { a: 9, b: 3, d: 1, crit: '2', caseNum: 1, bound: 'n^2', reason: 'a = 9 > b^d = 3^1 = 3, \\text{ so leaf work dominates}' },
+        { a: 3, b: 3, d: 1, crit: '1', caseNum: 2, bound: 'n \\log n', reason: 'a = 3 = b^d = 3^1 = 3, \\text{ so every level contributes equally}' },
+      ];
+      const v = randomChoice(variants);
+      const bd = Math.pow(v.b, v.d);
+      const workTerm = v.d === 1 ? 'n' : `n^{${v.d}}`;
+
+      return {
+        templateId: 'pcs-master-recurrence',
+        topicId: 'recursion-recurrences',
+        topicName: 'Recursion & Master Recurrences',
+        difficulty: 'intermediate',
+        title: 'Asymptotic Recurrence Analysis via the Master Theorem',
+        questionMath: `A divide-and-conquer algorithm satisfies the recurrence:\n\n$$T(n) = ${v.a}\\,T\\!\\left(\\frac{n}{${v.b}}\\right) + \\Theta\\!\\left(${workTerm}\\right)$$\n\nCompute the critical exponent $\\log_b a$, identify which case of the Master Theorem applies, and determine the tight asymptotic bound $\\Theta(\\cdot)$ for $T(n)$.`,
+        hints: [
+          `Compare the branching factor $a = ${v.a}$ against $b^d = ${v.b}^{${v.d}} = ${bd}$ (equivalently compare $\\log_{${v.b}} ${v.a} = ${v.crit}$ with $d = ${v.d}$).`,
+          `Case 1 yields $\\Theta(n^{\\log_b a})$, Case 2 yields $\\Theta(n^d \\log n)$, and Case 3 yields $\\Theta(n^d)$ when regularity holds.`,
+        ],
+        solutionMath: `1. **Critical Exponent:**\n$$\\log_b a = \\log_{${v.b}} ${v.a} = ${v.crit}$$\n\n2. **Master Theorem Comparison:**\nCompare $f(n) = \\Theta(${workTerm})$ against $n^{\\log_b a} = n^{${v.crit}}$:\n$$${v.reason}$$\n\n3. **Tight Asymptotic Bound (Case ${v.caseNum}):**\n$$T(n) = \\Theta\\!\\left(${v.bound}\\right)$$`,
+        keyAnswer: `$\\Theta(${v.bound})$`,
+      };
+    },
+  },
+
+  {
+    templateId: 'pcs-dynamic-array-amortized',
+    courseId: 'intro-programming-cs',
+    topicId: 'data-structures',
+    topicName: 'Dynamic Arrays & Hash Tables',
+    difficulty: 'intermediate',
+    generate: () => {
+      const k = randomChoice([4, 5, 6]);
+      const n = Math.pow(2, k) + 1;
+      const capAfter = Math.pow(2, k + 1);
+      const resizeCopies = Math.pow(2, k + 1) - 1;
+      const totalWrites = n + resizeCopies;
+      const amortized = (totalWrites / n).toFixed(2);
+
+      return {
+        templateId: 'pcs-dynamic-array-amortized',
+        topicId: 'data-structures',
+        topicName: 'Dynamic Arrays & Hash Tables',
+        difficulty: 'intermediate',
+        title: 'Doubling Dynamic Array Copies and Amortized Cost',
+        questionMath: `An initially empty dynamic array starts with capacity $1$ and doubles its capacity whenever an \`append\` arrives at full capacity ($1 \\to 2 \\to 4 \\to \\dots$).\n\n1. Compute the exact total number of element copies triggered solely by resize reallocations during $n = ${n}$ consecutive \`append\` operations.\n2. Compute the total array writes (direct appends plus resize copies) and the exact average writes per \`append\`.`,
+        hints: [
+          `Resizes occur when the array already holds $1, 2, 4, \\dots, 2^{${k}}$ elements. Sum the geometric series $\\sum_{j=0}^{${k}} 2^j$.`,
+          `Add the $n = ${n}$ direct writes of the newly appended elements to the resize copy sum.`,
+        ],
+        solutionMath: `1. **Resize Copy Geometric Series:**\nThe $n = 2^{${k}} + 1 = ${n}$ appends trigger reallocations right before inserting indices $1, 2, 4, \\dots, 2^{${k}}$, growing final capacity to $${capAfter}$:\n$$\\text{Resize copies} = \\sum_{j=0}^{${k}} 2^j = 2^{${k + 1}} - 1 = ${resizeCopies}$$\n\n2. **Total Writes and Amortized Bound:**\nEach of the $${n}$ elements is written once on insertion, giving:\n$$\\text{Total writes} = ${n} + ${resizeCopies} = ${totalWrites}, \\qquad \\frac{${totalWrites}}{${n}} \\approx ${amortized} < 3$$`,
+        keyAnswer: `$${resizeCopies}$ resize copies; $${totalWrites}$ total writes ($\\approx ${amortized}$/op)`,
+      };
+    },
+  },
+
+  {
+    templateId: 'pcs-sorting-decision-tree',
+    courseId: 'intro-programming-cs',
+    topicId: 'sorting-graphs',
+    topicName: 'Sorting Bounds & Graph Search',
+    difficulty: 'advanced',
+    generate: () => {
+      const k = randomChoice([4, 5, 6]);
+      let fact = 1;
+      for (let i = 2; i <= k; i++) fact *= i;
+      const minHeight = Math.ceil(Math.log2(fact));
+
+      return {
+        templateId: 'pcs-sorting-decision-tree',
+        topicId: 'sorting-graphs',
+        topicName: 'Sorting Bounds & Graph Search',
+        difficulty: 'advanced',
+        title: 'Decision-Tree Lower Bound for Comparison Sorting',
+        questionMath: `A deterministic comparison-based sorting algorithm sorts $n = ${k}$ distinct keys using only pairwise comparisons ($a_i < a_j$).\n\n1. How many distinct permutations of the $${k}$ keys can exist as leaves of its binary decision tree?\n2. Using the binary tree leaf bound $2^h \\ge L$, determine the information-theoretic lower bound $\\lceil \\log_2(${k}!) \\rceil$ on the worst-case number of comparisons.`,
+        hints: [
+          `Every permutation of $${k}$ distinct inputs must map to a distinct leaf of the decision tree, so $L \\ge ${k}! = ${fact}$.`,
+          `Find the smallest integer $h$ such that $2^h \\ge ${fact}$.`,
+        ],
+        solutionMath: `1. **Number of Distinct Permutations:**\nThere are $L = ${k}! = ${fact}$ distinct orderings of $${k}$ keys, each requiring a separate leaf in a valid comparison tree.\n\n2. **Minimum Tree Height:**\nA binary tree of height $h$ has at most $2^h$ leaves. Requiring $2^h \\ge ${fact}$ gives:\n$$h \\ge \\lceil \\log_2(${fact}) \\rceil = ${minHeight}$$\n\nSince $2^{${minHeight - 1}} = ${Math.pow(2, minHeight - 1)} < ${fact} \\le ${Math.pow(2, minHeight)} = 2^{${minHeight}}$, any comparison sort on $${k}$ keys requires at least $${minHeight}$ comparisons in the worst case.`,
+        keyAnswer: `$${fact}$ leaves; at least $${minHeight}$ comparisons`,
+      };
+    },
+  },
 ];
 
 export function generateQuestion(
@@ -984,7 +1160,7 @@ export function generateQuestion(
   topicOrDifficulty?: string,
   maybeDifficulty?: DifficultyLevel | 'all'
 ): PracticeQuestion {
-  const isCourseId = ['calculus-intro', 'database-systems', 'computer-architecture', 'operating-systems'].includes(courseOrTopic || '');
+  const isCourseId = ['calculus-intro', 'database-systems', 'computer-architecture', 'operating-systems', 'intro-programming-cs'].includes(courseOrTopic || '');
   const courseId = isCourseId ? courseOrTopic! : 'calculus-intro';
   const topicId = isCourseId ? topicOrDifficulty : courseOrTopic;
   const difficulty = isCourseId ? maybeDifficulty : (topicOrDifficulty as DifficultyLevel | 'all' | undefined);

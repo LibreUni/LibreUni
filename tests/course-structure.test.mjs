@@ -7,7 +7,7 @@ import { loadCourseStructure, loadAllCourseStructures, PAGE_KINDS, MODULE_KINDS 
 import { getAllStatements, getStatementById } from '../src/utils/statementRegistry.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const activeCourses = ['calculus-intro', 'computer-architecture', 'database-systems', 'operating-systems'];
+const activeCourses = ['calculus-intro', 'computer-architecture', 'database-systems', 'operating-systems', 'intro-programming-cs'];
 
 test('statement numbering matches snapshot exactly across all active courses', () => {
   const snapshotPath = path.join(root, 'tests/fixtures/statement-numbers.json');

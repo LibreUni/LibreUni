@@ -1,0 +1,268 @@
+---
+title: "Lab: Modular Design and Course Capstone"
+kind: lab
+course: intro-programming-cs
+description: Synthesizing discrete representation, loop and ADT invariants, DAG dependency scheduling, recursive-descent parsing, and adversarial verification in a deep modular system.
+estimatedMinutes: 540
+prerequisites:
+  - Contracts, differential testing, and representation invariants
+  - Graph traversal (BFS/DFS) and recursive-descent AST evaluation
+outcomes:
+  - Architect deep modules with narrow interfaces and decoupled internal representations
+  - Combine DAG cycle checking, topological sorting, and AST formula evaluation into a verified dependency-aware calculator engine
+  - Verify the integrated system with unit, contract, cycle-injection, and differential tests
+assessment: Build and verify a dependency-resolved spreadsheet/task formula engine combining topological evaluation order, cycle detection, and immutable AST evaluation.
+omissions:
+  - Incremental reactive recalculation across millions of cells belongs to Incremental Computation and Compilers.
+  - Distributed multi-worker task orchestration belongs to Distributed Systems.
+---
+import MathStatement from '../../../components/MathStatement.astro';
+import MathProof from '../../../components/MathProof.astro';
+import Ref from '../../../components/Ref.astro';
+import Quiz from '../../../components/Quiz';
+import CodeRunner from '../../../components/CodeRunner';
+import CodeExercise from '../../../components/CodeExercise';
+import CaseStudy from '../../../components/CaseStudy';
+import PlantUML from '../../../components/PlantUML.astro';
+import ExerciseSet from '../../../components/ExerciseSet.astro';
+import Exercise from '../../../components/Exercise.astro';
+import ExerciseSolution from '../../../components/ExerciseSolution.astro';
+
+Individual concepts—representation invariants, topological DAG sorting, recursive-descent parsing, and defensive contracts—only reveal their full engineering leverage when composed into a multi-module system. In a dependency-resolved formula sheet (`cell A = 10; cell B = A * 2 + 5; cell C = B + A`), evaluating cells in arbitrary dictionary order reads unbound names, while a cyclic reference (`A = B + 1; B = A + 1`) hangs an unguarded evaluator forever. This capstone integrates the entire course into one deep, verified architecture.
+
+## Deep Modules and Narrow Interfaces
+
+A **shallow module** exposes nearly as much interface complexity as it hides implementation complexity; a **deep module** encapsulates intricate invariants behind a minimal, exact interface.
+
+{/* Source tracking: Deep module design principles synthesized from Ousterhout, A Philosophy of Software Design, Ch. 4, and Abelson & Sussman, SICP Ch. 3. */}
+
+<MathStatement id="deep-module-contract" kind="definition" title="Deep Module and Information Hiding">
+
+A software module $M$ is **deep** when its public interface $I_M$ (function signatures, preconditions, postconditions, and error contracts) is strictly smaller and more stable than the internal state invariants, algorithms, and data structures encapsulated behind $I_M$, and no internal representation detail leaks across $I_M$.
+
+</MathStatement>
+
+## Dependency-Resolved Formula Engine Architecture
+
+Our capstone composes three focused subsystems behind one public entry point `evaluate_sheet(definitions: dict[str, str]) -> dict[str, float]`:
+1. **Parser Module (`parse`):** Converts each formula string into an immutable AST (<Ref id="cfg-ast-definition" />) and extracts its set of referenced free identifiers (`deps(ast)`).
+2. **Dependency Resolver (`topo_order`):** Builds a directed dependency graph `dep -> cell`, verifies acyclicity via three-color DFS (<Ref id="dag-cycle-theorem" />), and outputs a topological evaluation order.
+3. **Evaluator (`eval_ast`):** Evaluates each cell's AST in topological order against the accumulated `env` dictionary (<Ref id="eval-apply-mutual-recursion" />).
+
+<MathStatement id="dag-dependency-invariant" kind="invariant" title="Topological Evaluation Precondition Invariant">
+
+When <code>evaluate_sheet</code> reaches cell $c$ at index $k$ of the topological order:
+1. every identifier referenced inside $c$'s AST exists in <code>definitions</code> strictly before index $k$ (or raises <code>NameError</code>); and
+2. no cyclic chain $c \leadsto c$ exists in the dependency graph.
+
+</MathStatement>
+
+<PlantUML code={`@startuml
+skinparam shadowing false
+component "Public Facade\\nevaluate_sheet(defs)" as FAC #EEF2FF
+component "Parser + Free Vars\\ntokenize / parse / deps" as PRS #E0F2FE
+component "DAG Topo-Sorter\\n3-Color Cycle Check" as DAG #DCFCE7
+component "AST Evaluator\\neval(ast, resolved_env)" as EVL #FEF3C7
+FAC --> PRS : "1. parse formulas -> ASTs"
+PRS --> DAG : "2. edges (dep -> cell)"
+DAG --> EVL : "3. ordered cells (or CycleError)"
+@enduml`} />
+
+**Worked Example 1 (End-to-end execution across out-of-order definitions).** Consider `defs = {"C": "B + A", "B": "A * 2 + 5", "A": "10"}`:
+1. Parsing extracts free variables: `deps("C") = {"B", "A"}`, `deps("B") = {"A"}`, `deps("A") = set()`.
+2. Dependency edges `A -> B`, `A -> C`, `B -> C` are acyclic; topological order yields `["A", "B", "C"]`.
+3. Evaluating sequentially populates `env`: `A = 10`, `B = 10 * 2 + 5 = 25`, `C = 25 + 10 = 35`.
+
+**Counterexample (Direct or indirect circular dependency).** On `{"A": "B + 1", "B": "A + 1"}`, edges `B -> A` and `A -> B` place `B` in state `ACTIVE` when DFS visits `A`'s neighbor `B`, failing fast with `CycleError` before evaluation starts rather than crashing mid-computation.
+
+<CodeRunner
+  client:load
+  title="Verify topological build-task / dependency ordering"
+  language="python"
+  code={`def topo_tasks(tasks, deps):
+    adj = {t: [] for t in tasks}
+    for prerequisite, task in deps:
+        adj[prerequisite].append(task)
+    state, post = {}, []
+    def dfs(u):
+        state[u] = 1
+        for v in adj[u]:
+            if state.get(v, 0) == 1:
+                raise ValueError(f"Cycle detected at {v}")
+            if state.get(v, 0) == 0:
+                dfs(v)
+        state[u] = 2
+        post.append(u)
+    for t in tasks:
+        if state.get(t, 0) == 0:
+            dfs(t)
+    post.reverse()
+    return post
+
+order = topo_tasks(["parse", "typecheck", "optimize", "emit"], [("parse", "typecheck"), ("typecheck", "optimize"), ("optimize", "emit")])
+print("build order =", order)`}
+  output={`build order = ['parse', 'typecheck', 'optimize', 'emit']`}
+/>
+
+<Quiz
+  client:load
+  title="Capstone module boundaries and failure contracts"
+  question="Evaluate the following architectural decisions for `evaluate_sheet`."
+  options={[
+    { id: '1', text: 'Running three-color cycle detection before evaluating any formula prevents partial inconsistent state updates on cyclic sheets.', isCorrect: true },
+    { id: '2', text: 'Extracting free identifiers directly from the AST avoids misclassifying identifiers inside comments or nested expressions.', isCorrect: true },
+    { id: '3', text: 'Returning `0.0` whenever a cell references an undefined variable hides typos and is preferred over raising `KeyError`.', isCorrect: false },
+    { id: '4', text: 'Exposing the internal mutable token cursor array across modules deepens the parser interface.', isCorrect: false }
+  ]}
+  explanation="Pre-validating acyclicity and parsing ASTs upfront preserves atomicity and accurate free-variable extraction. Silent fallback defaults hide spelling bugs, and sharing mutable internal cursors violates module encapsulation."
+/>
+
+<CaseStudy
+  client:load
+  title="Choosing error boundaries in a multi-stage interpreter pipeline"
+  scenario="A spreadsheet engine evaluates 1,000 formulas where cell `Z9` contains `1 / 0` while unrelated cells `A1..A10` depend only on constants. Two designs are evaluated: abort the whole sheet on first runtime error, or attach per-cell `Result(ok, value | error)` values."
+  question="Which error isolation design preserves independent cell outputs while still preventing silent corruption?"
+  options={[
+    { id: '1', text: 'Return explicit per-cell error markers and propagate explicit `DependencyError` to cells that depend on `Z9`, leaving `A1..A10` valid.', isCorrect: true },
+    { id: '2', text: 'Catch `ZeroDivisionError` silently inside `eval_ast` and substitute `0.0` so downstream cells keep computing.', isCorrect: false },
+    { id: '3', text: 'Skip cycle detection whenever a formula contains division so runtime exceptions surface faster.', isCorrect: false },
+    { id: '4', text: 'Store `None` in `env["Z9"]` without marking an error, letting `Z9 + 1` fail later with `TypeError`.', isCorrect: false }
+  ]}
+  explanation="Explicit per-cell error propagation isolates `Z9` and its dependents (`B1 = Z9 + 1 -> DependencyError`) without discarding valid independent computations or fabricating silent numeric defaults."
+/>
+
+<CodeExercise
+  client:load
+  title="Extract free variable dependencies from an AST"
+  code={`def free_vars(node) -> set[str]:
+    tag = node[0]
+    if tag == "NUM":
+        return set()
+    if tag == "VAR":
+        return {[!blank!]}
+    if tag in ("+", "-", "*", "/"):
+        return free_vars(node[1]) | free_vars(node[2])
+    return set()`}
+  answers={["node[1]"]}
+  explanation="A `VAR` AST node holds its identifier string in `node[1]`, so returning `{node[1]}` collects every referenced cell name recursively."
+/>
+
+## Capstone Verification Checklist
+
+Verify your complete `evaluate_sheet` implementation against these five adversarial test classes:
+
+```python
+# Worked verification suite covering permutation, empty, diamond, cycle, and unbound cases
+assert evaluate_sheet({}) == {}
+assert evaluate_sheet({"A": "42"}) == {"A": 42}
+assert evaluate_sheet({"D": "B + C", "B": "A * 2", "C": "A + 3", "A": "5"}) == {"A": 5, "B": 10, "C": 8, "D": 18}
+# Adversarial cycle & unbound-name checks must raise explicit errors rather than returning defaults:
+# evaluate_sheet({"A": "A + 1"}) -> ValueError / CycleError
+# evaluate_sheet({"A": "MISSING + 1"}) -> KeyError / NameError
+```
+
+1. **Topological permutation invariance:** Shuffling dictionary insertion order of `definitions` produces identical evaluated values.
+2. **Boundary & empty sheets:** `{}` returns `{}`; singleton `{"A": "42"}` returns `{"A": 42}`.
+3. **Diamond DAG sharing:** `{"D": "B + C", "B": "A * 2", "C": "A + 3", "A": "5"}` evaluates `A` once and returns `D = 18` without false cycle errors.
+4. **Direct and multi-hop cycles:** Both `{"A": "A + 1"}` (self-loop) and `{"A": "B", "B": "C", "C": "A"}` (3-cycle) raise `ValueError` / `CycleError`.
+5. **Unbound name & syntax errors:** `{"A": "MISSING + 1"}` raises `KeyError`/`NameError`; `{"A": "2 + * 3"}` raises `SyntaxError`.
+
+## Deliberate Omissions
+
+* **Lazy demand-driven memoized evaluation:** On-demand evaluation with explicit cycle-guard sets is an equivalent alternative to upfront topological sorting.
+* **Persistent storage and concurrent multi-user locking:** Multi-writer isolation and crash recovery belong to Database Systems.
+
+## Exercises
+
+<ExerciseSet>
+
+<Exercise id="ex-capstone-diamond" type="verify" level="application" title="Verify Diamond Dependency Trace">
+
+Trace `evaluate_sheet({"Total": "Tax + Base", "Base": "Price * Qty", "Tax": "Base / 10", "Price": "20", "Qty": "5"})`, listing `free_vars`, topological order, and final values.
+
+<ExerciseSolution hint="Check dependencies: Price, Qty -> Base -> Tax, Total.">
+
+**Solution:**
+
+* `free_vars`: `Price: {}`, `Qty: {}`, `Base: {Price, Qty}`, `Tax: {Base}`, `Total: {Tax, Base}`.
+* Valid topological order: `['Price', 'Qty', 'Base', 'Tax', 'Total']`.
+* Evaluation: `Price=20`, `Qty=5`, `Base=100`, `Tax=10.0`, `Total=110.0`.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-capstone-self-cycle" type="negate" level="application" title="Detect Self-Referential Formula Cycle">
+
+Explain why `{"X": "X + 1"}` fails in a pure spreadsheet engine even though `x = x + 1` is valid imperative assignment (<Ref id="state-transition-system" />).
+
+<ExerciseSolution hint="In a spreadsheet definition, X is defined declaratively as an invariant equation rather than an imperative state transition.">
+
+**Solution:**
+
+In imperative Python, `x = x + 1` reads `x` from state $s_t$ and writes to state $s_{t+1}$. In a declarative sheet, `X = X + 1` asserts an edge `X -> X` (self-loop) in the dependency graph: DFS immediately visits `X` while `X` is `ACTIVE` (<Ref id="dag-cycle-theorem" />), rejecting the circular definition!
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-capstone-let-free-vars" type="construct" level="transfer" title="Extend free_vars to Handle Let Bindings Correctly">
+
+Suppose formulas support `let y = e1 in e2`. Update `free_vars(node)` so `let y = 5 in y + A` returns ONLY `{'A'}` (excluding bound local `y`!).
+
+<ExerciseSolution hint="Free variables of (let y = e1 in e2) equal free_vars(e1) union (free_vars(e2) - {y}).">
+
+**Solution:**
+
+```python
+def free_vars_let(node):
+    _, name, val_expr, body_expr = node
+    return free_vars(val_expr) | (free_vars(body_expr) - {name})
+```
+Subtracting `{name}` strictly from `free_vars(body_expr)` (not `val_expr`, where `name` is not yet in scope!) prevents mistaking local `let` variables for external cell dependencies.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-capstone-deep-vs-shallow" type="describe" level="transfer" title="Refactor a Shallow Module Into a Deep Facade">
+
+A codebase exposes `tokenize_sheet`, `build_token_table`, `raw_adj_dict`, `color_map`, and `eval_with_raw_dict` separately to callers. Explain using <Ref id="deep-module-contract" /> why bundling them behind `SheetEngine` (`define(cell, expr)`, `evaluate() -> dict`) reduces coupling and preserves invariants.
+
+<ExerciseSolution hint="Consider what happens if a caller mutates raw_adj_dict or switches parser AST representation.">
+
+**Solution:**
+
+Exposing intermediate mutable maps leaks representation details (`raw_adj_dict` and `color_map` can be mutated out of sync) and forces every caller to orchestrate lexing, cycle checking, and topological sorting manually. Wrapping them inside a deep `SheetEngine` interface guarantees `evaluate()` always parses, validates acyclicity, and returns a defensive result dict, allowing the internal AST or caching strategy to change freely without breaking callers.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-capstone-unknown-cell" type="construct" level="synthesis" title="Handle External Unbound References Before Evaluation" challenge={true}>
+
+Notice that `free_vars(ast)` may contain an identifier `Z` that is *absent* from `definitions` (`{"A": "Z + 1"}`). Show how adding `Z` naively to `adj[Z]` triggers `KeyError` during DFS unless unknown identifiers are checked explicitly, and write the pre-check establishing <Ref id="dag-dependency-invariant" />.
+
+<ExerciseSolution hint="Validate every dep in free_vars(ast) is in definitions before building adjacency edges, raising KeyError(f'Unknown cell {dep!r} referenced by {cell!r}').">
+
+**Solution:**
+
+```python
+for cell, deps in cell_deps.items():
+    for dep in deps:
+        if dep not in definitions:
+            raise KeyError(f"Unknown cell {dep!r} referenced by {cell!r}")
+```
+Checking membership before constructing the DAG guarantees every edge `(dep, cell)` connects vertices inside `definitions`, establishing part (1) of <Ref id="dag-dependency-invariant" /> upfront with a descriptive diagnostic message.
+
+</ExerciseSolution>
+
+</Exercise>
+
+</ExerciseSet>
+
+## References & Further Reading
+
+* Ousterhout, J. (2018). *A Philosophy of Software Design*, Ch. 4: Modules Should Be Deep. Yaknyam Press.
+* Abelson, H., & Sussman, G. J. (1996). *Structure and Interpretation of Computer Programs* (2nd ed.), Ch. 3–4. MIT Press.
+* Cormen, T. H., Leiserson, C. E., Rivest, R. L., & Stein, C. (2022). *Introduction to Algorithms* (4th ed.), §20.4: Topological Sort. MIT Press.

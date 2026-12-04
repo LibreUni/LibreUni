@@ -19,7 +19,7 @@ const qualityCommands = [
   'check:required',
   'check:full',
 ];
-const activeCourses = ['calculus-intro', 'computer-architecture', 'database-systems', 'operating-systems'];
+const activeCourses = ['calculus-intro', 'computer-architecture', 'database-systems', 'operating-systems', 'intro-programming-cs'];
 
 test('agent router exposes the shared operating contract', () => {
   const router = read('AGENTS.md');
@@ -102,7 +102,7 @@ test('course manifests are exact, ordered indexes rather than best-effort naviga
 });
 
 test('declared workload totals match every active course manifest', () => {
-  const expectedHours = { 'calculus-intro': 28, 'computer-architecture': 187, 'operating-systems': 189.5, 'database-systems': 180 };
+  const expectedHours = { 'calculus-intro': 28, 'computer-architecture': 187, 'operating-systems': 189.5, 'database-systems': 180, 'intro-programming-cs': 175 };
   for (const courseId of activeCourses) {
     const metadata = JSON.parse(read(`src/content/courses/${courseId}.json`));
     const structure = loadCourseStructure(courseId, { root });
@@ -116,7 +116,7 @@ test('declared workload totals match every active course manifest', () => {
 
 test('declared credit stays calibrated near 25 hours per ECTS', () => {
   // Internal workload-equivalence estimates are not awarded or recognized credits.
-  const expectedEcts = { 'calculus-intro': 1, 'computer-architecture': 7.5, 'operating-systems': 7.5, 'database-systems': 7 };
+  const expectedEcts = { 'calculus-intro': 1, 'computer-architecture': 7.5, 'operating-systems': 7.5, 'database-systems': 7, 'intro-programming-cs': 7 };
   for (const courseId of activeCourses) {
     const metadata = JSON.parse(read(`src/content/courses/${courseId}.json`));
     assert.equal(metadata.ects, expectedEcts[courseId], `${courseId} credit label drifted`);
@@ -203,4 +203,32 @@ test('Operating Systems uses concept-specific interactive models across every mo
   }
 
   assert.deepEqual([...coveredModules].sort(), [0, 1, 2, 3, 4, 5, 6], 'At least one causal model must appear in every Operating Systems module');
+});
+
+test('Introduction to Programming & CS uses concept-specific interactive models across every chapter module', () => {
+  const expectedModels = {
+    'computation-and-representation': 'NumericPrecisionPlayground',
+    'control-flow-and-loop-invariants': 'LoopInvariantPlayground',
+    'functions-and-lexical-scope': 'EnvironmentFramePlayground',
+    'recursion-and-induction': 'RecursionTreePlayground',
+    'references-mutability-and-aliasing': 'AliasingMemoryPlayground',
+    'searching-sorting-and-lower-bounds': 'SortingInvariantPlayground',
+    'trees-graphs-and-traversal': 'GraphTraversalPlayground',
+    'syntax-parsing-and-evaluation': 'AstEvaluatorPlayground',
+  };
+  const pcsStructure = loadCourseStructure('intro-programming-cs', { root });
+  const moduleByLesson = new Map(pcsStructure.pages.map((page) => [page.slug, (page.moduleIndex ?? 1) - 1]));
+  const coveredModules = new Set();
+
+  for (const [slug, component] of Object.entries(expectedModels)) {
+    const lesson = read(`src/content/lessons/intro-programming-cs/${slug}.mdx`);
+    const implementation = read(`src/components/playgrounds/${component}.tsx`);
+    assert.match(lesson, new RegExp(`import ${component} `), `${slug} must import its named model`);
+    assert.match(lesson, new RegExp(`<${component} client:load\\s*/>`), `${slug} must hydrate its named model`);
+    assert.match(implementation, /<InteractivePlayground\b/, `${component} must use shared accessible and print-aware chrome`);
+    assert.match(implementation, /onReset=/, `${component} must expose a deterministic reset`);
+    coveredModules.add(moduleByLesson.get(slug));
+  }
+
+  assert.deepEqual([...coveredModules].sort(), [0, 1, 2, 3, 4], 'At least one interactive model must appear in every Intro Programming & CS chapter module');
 });

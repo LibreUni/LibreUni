@@ -1,0 +1,321 @@
+---
+title: Control Flow, Loop Invariants, and Termination
+kind: lesson
+course: intro-programming-cs
+description: Prove iterative correctness and halting using loop invariants, decreasing loop variants, Euclid's algorithm, and closed-interval binary search.
+estimatedMinutes: 480
+prerequisites:
+  - Discrete state transitions and variable binding semantics
+  - Elementary integer divisibility, inequalities, and proof by induction
+outcomes:
+  - Formulate loop invariants and verify initialization, maintenance, and postcondition implication
+  - Prove loop termination by constructing a non-negative integer variant that strictly decreases per iteration
+  - Trace and debug boundary off-by-one defects in closed-interval binary search and Euclidean GCD
+assessment: Write a formal loop invariant and integer termination variant for an unseen iterative algorithm, then prove partial correctness and termination across boundary inputs.
+omissions:
+  - Formal Hoare-logic weakest-precondition calculi belong to Programming Languages and Formal Verification.
+  - Concurrency-safe lock-free CAS loops belong to Operating Systems Engineering.
+---
+import MathStatement from '../../../components/MathStatement.astro';
+import MathProof from '../../../components/MathProof.astro';
+import Ref from '../../../components/Ref.astro';
+import Quiz from '../../../components/Quiz';
+import CodeRunner from '../../../components/CodeRunner';
+import CodeExercise from '../../../components/CodeExercise';
+import FillInExercise from '../../../components/FillInExercise';
+import CaseStudy from '../../../components/CaseStudy';
+import PlantUML from '../../../components/PlantUML.astro';
+import ExerciseSet from '../../../components/ExerciseSet.astro';
+import Exercise from '../../../components/Exercise.astro';
+import ExerciseSolution from '../../../components/ExerciseSolution.astro';
+import LoopInvariantPlayground from '../../../components/playgrounds/LoopInvariantPlayground';
+
+Binary search is conceptually concise—halve a sorted interval until the target is found or the interval empties—yet Jon Bentley reported that fewer than ten percent of tested professional programmers wrote a bug-free binary search on the first attempt. A single boundary slip such as `lo = mid` instead of `lo = mid + 1` passes most random arrays and then hangs forever on a two-element boundary. Testing alone samples finite cases; **loop invariants** and **termination variants** prove correctness for *every* input length at once.
+
+## Loop Invariants and Partial Correctness
+
+Branching (`if / elif / else`) selects one path through finite cases; iteration (`while` / `for`) repeats a body over an unbounded number of steps. To reason about an arbitrary iteration count without unrolling every case, we identify a predicate $I$ that remains true before and after every execution of the loop body.
+
+{/* Source tracking: Loop invariant and variant proof structure synthesized from Cormen et al., Introduction to Algorithms (4th ed.), Ch. 2, and Gries, The Science of Programming. */}
+
+<MathStatement id="loop-invariant-principle" kind="definition" title="Loop Invariant Verification">
+
+For a loop <code>while B: body</code> with precondition $P$ and postcondition $Q$, predicate $I$ proves partial correctness when: (1) $P \implies I$ (initialization); (2) $(I \land B) \implies I_{\text{after}}$ (maintenance); and (3) $(I \land \neg B) \implies Q$ (termination implication).
+
+</MathStatement>
+
+Notice what **partial correctness** guarantees and what it omits: if the loop terminates, $Q$ is guaranteed to hold; it does *not* by itself prove the loop ever exits.
+
+<PlantUML code={`@startuml
+skinparam shadowing false
+start
+:Establish Precondition P;
+:Verify Initialization (P => I);
+while (Guard B holds?) is (true)
+  :Execute loop body;
+  :Prove Maintenance (I & B => I');
+endwhile (false)
+:Derive Postcondition Q from (I & !B);
+stop
+@enduml`} />
+
+**Worked Example 1 (Prefix-maximum accumulator).** Consider computing the maximum of a non-empty array `A[0..n-1]`:
+```python
+best = A[0]
+i = 1
+while i < len(A):
+    if A[i] > best:
+        best = A[i]
+    i += 1
+```
+Take invariant $I$: $1 \le i \le n$ and `best == max(A[0..i-1])`.
+* **Initialization:** Before iteration 1, `i = 1` (since $n \ge 1$, $1 \le 1 \le n$) and `best = A[0] = max(A[0..0])`.
+* **Maintenance:** Assume $I$ and $i < n$. Comparing `A[i]` against `best` updates `best` to `max(max(A[0..i-1]), A[i]) = max(A[0..i])`. Incrementing `i` to $i' = i + 1$ preserves $1 \le i' \le n$ and `best == max(A[0..i'-1])`.
+* **Termination Implication:** When $i < n$ becomes false, $I$ gives $i \le n$ and $\neg(i < n)$ gives $i \ge n$, forcing $i = n$. Hence `best == max(A[0..n-1])`.
+
+**Counterexample (Broken initialization on empty input).** If precondition $n \ge 1$ is dropped and `A = []`, `A[0]` raises `IndexError` before the loop guard is reached. Every invariant proof depends explicitly on its precondition $P$.
+
+## Termination Variants and Well-Foundedness
+
+To turn partial correctness into **total correctness** (the loop returns the right answer *and* is guaranteed to halt), pair the loop invariant with a decreasing measure into the well-founded natural numbers $\mathbb{N} = \{0, 1, 2, \dots\}$.
+
+<MathStatement id="loop-variant-theorem" kind="theorem" title="Loop Termination via Integer Variants" proofId="loop-variant-proof" dependsOn={[{ id: 'loop-invariant-principle' }]}>
+
+If an integer state function $V: S \to \mathbb{Z}$ satisfies $(I \land B) \implies V(s) > 0$ and every loop step from $I \land B$ transitions to $s'$ with $V(s') \le V(s) - 1$, then the loop terminates in at most $V(s_0)$ steps.
+
+</MathStatement>
+
+<MathProof id="loop-variant-proof" for="loop-variant-theorem" collapsible>
+
+Suppose for contradiction that from initial state $s_0$ satisfying $I$, the loop executes infinitely many iterations producing states $s_0, s_1, s_2, \dots$ all satisfying $I \land B$. By condition (2), the integer sequence $V(s_0) > V(s_1) > V(s_2) > \dots$ is strictly decreasing, so $V(s_t) \le V(s_0) - t$ for every $t \ge 0$. Taking $t = V(s_0)$ yields $V(s_t) \le 0$, contradicting condition (1) that $(I \land B) \implies V(s_t) > 0$. By the well-ordering principle on positive integers, the loop must falsify $B$ within at most $V(s_0)$ steps. ∎
+
+</MathProof>
+
+**Worked Example 2 (Euclidean GCD total correctness).** Given integers $a > 0, b \ge 0$:
+```python
+x, y = a, b
+while y != 0:
+    x, y = y, x % y
+```
+* **Invariant $I$:** $x > 0$, $y \ge 0$, and $\gcd(x, y) = \gcd(a, b)$.
+* **Maintenance:** By the division algorithm, $x = qy + r$ with $0 \le r < y$. Any common divisor of $x$ and $y$ divides $r = x - qy$, and any common divisor of $y$ and $r$ divides $qy + r = x$, so $\gcd(y, r) = \gcd(x, y) = \gcd(a, b)$. Moreover $y > 0$ after entering the guard, so the new first component $x' = y > 0$ and $y' = r \ge 0$.
+* **Variant $V(x, y) = y$:** While $y \neq 0$ and $y \ge 0$, $V > 0$. After one body step, $V' = x \bmod y < y = V$, so $V$ strictly decreases by at least $1$ per step. At termination ($y = 0$), $\gcd(x, 0) = x = \gcd(a, b)$.
+
+<FillInExercise
+  client:load
+  title="Verify Euclid's variant and postcondition"
+  prompt={`In Euclid's GCD loop, replacing $(x, y)$ with $(y, x \\bmod y)$ preserves $\\gcd(x, y)$ and satisfies $0 \\le x \\bmod y < y$. Therefore $V(x, y) = $ [!blank!] strictly decreases on every iteration, and upon exit with $y = 0$ the algorithm returns [!blank!].`}
+  answers={["y", "x"]}
+  explanation="Because the remainder r = x mod y satisfies 0 <= r < y, the second coordinate y decreases strictly toward 0 on each step. When y = 0, gcd(x, 0) = x."
+/>
+
+## Closed-Interval Binary Search and Boundary Bugs
+
+Consider searching a sorted list `arr` of length $n$ for `target` on the closed index window $[lo, hi]$ where $0 \le lo$ and $hi \le n - 1$:
+
+<MathStatement id="binary-search-invariant" kind="invariant" title="Closed-Interval Binary Search Invariant">
+
+At the top of each iteration of <code>while lo &lt;= hi</code>:
+1. $0 \le lo$ and $hi \le n - 1$;
+2. if <code>target</code> appears in <code>arr</code>, there exists $k$ with <code>arr[k] == target</code> and $lo \le k \le hi$.
+
+</MathStatement>
+
+Examine how each branch maintains this invariant and strictly shrinks the variant $V = hi - lo + 1$:
+* Compute `mid = lo + (hi - lo) // 2`. Because $lo \le hi$, $lo \le mid \le hi$.
+* If `arr[mid] == target`, return `mid` immediately.
+* If `arr[mid] < target`, sortedness guarantees every index $j \le mid$ satisfies `arr[j] <= arr[mid] < target`, so no match can lie in $[lo, mid]$. Setting `lo = mid + 1` preserves the invariant and shrinks $V$ to $hi - (mid + 1) + 1 \le V - 1$ (since $mid \ge lo$).
+* If `arr[mid] > target`, every index $j \ge mid$ exceeds `target`, so setting `hi = mid - 1` preserves the invariant and shrinks $V$ to $(mid - 1) - lo + 1 \le V - 1$ (since $mid \le hi$).
+
+Now observe what fails if `lo = mid + 1` is replaced by `lo = mid`: when `hi == lo + 1` and `arr[lo] < target`, `mid = lo + (1 // 2) = lo`, so `lo = mid` leaves `[lo, hi]` unchanged and $V = 2$ forever!
+
+<LoopInvariantPlayground client:load />
+
+<CodeRunner
+  client:load
+  title="Run binary search and Euclidean GCD trace"
+  language="python"
+  code={`def binary_search(arr, target):
+    lo, hi = 0, len(arr) - 1
+    while lo <= hi:
+        mid = lo + (hi - lo) // 2
+        if arr[mid] == target:
+            return mid
+        elif arr[mid] < target:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return -1
+
+def gcd_trace(a, b):
+    steps = []
+    while b != 0:
+        steps.append((a, b))
+        a, b = b, a % b
+    steps.append((a, b))
+    return a, steps
+
+data = [3, 8, 14, 19, 25, 31, 42, 56]
+print(f"index(31) = {binary_search(data, 31)}, index(20) = {binary_search(data, 20)}")
+g, tr = gcd_trace(252, 105)
+print(f"gcd(252, 105) = {g}, trace = {tr}")`}
+  output={`index(31) = 5, index(20) = -1
+gcd(252, 105) = 21, trace = [(252, 105), (105, 42), (42, 21), (21, 0)]`}
+/>
+
+<Quiz
+  client:load
+  title="Binary search invariant and boundary analysis"
+  question="Evaluate the following claims regarding binary search on a sorted list `arr` using closed bounds `[lo, hi]`."
+  options={[
+    { id: '1', text: 'Replacing `while lo <= hi` with `while lo < hi` fails when `target` is at index `0` in a 1-element list.', isCorrect: true },
+    { id: '2', text: 'Computing `lo + (hi - lo) // 2` yields the exact same integer as `(lo + hi) // 2` without intermediate overflow in fixed-width languages.', isCorrect: true },
+    { id: '3', text: 'Setting `hi = mid` when `arr[mid] > target` is always safe against infinite loops.', isCorrect: false },
+    { id: '4', text: 'If the loop exits with `lo > hi`, `target` may still exist at index `hi`.', isCorrect: false }
+  ]}
+  explanation="With `while lo < hi`, a single-element range `lo == hi == 0` never executes the body and falsely returns -1. `lo + (hi - lo) // 2` avoids summing `lo + hi` above 32-bit or 64-bit signed limits. Using `hi = mid` can stall if `mid == hi` (e.g., upper-mid rounding). By the loop invariant, when `lo > hi` the candidate interval is empty so `target` cannot appear anywhere."
+/>
+
+## Deliberate Omissions
+
+* **Formal loop synthesis from postconditions:** Deriving loop guards automatically via weakest-precondition predicate transformers is deferred to Formal Verification.
+* **Sub-linear string and multi-dimensional search:** Knuth-Morris-Pratt, Aho-Corasick, and kd-tree queries are outside this introductory control-flow treatment.
+
+## Exercises
+
+<ExerciseSet>
+
+<Exercise id="ex-integer-sqrt-invariant" type="formalise" level="application" title="Integer Square Root Loop Invariant">
+
+Write a loop invariant and integer termination variant for computing $\lfloor \sqrt{n} \rfloor$ ($n \ge 0$) by linear search (`k = 0; while (k + 1) * (k + 1) <= n: k += 1; return k`), then prove all three invariant obligations.
+
+<ExerciseSolution hint="Use invariant k^2 <= n and k >= 0, and variant V = n - k^2 + 1 (or (floor(sqrt(n)) - k)).">
+
+**Solution:**
+
+* **Precondition $P$:** $n \ge 0$ is an integer.
+* **Invariant $I$:** $k \in \mathbb{Z}$, $k \ge 0$, and $k^2 \le n$.
+* **Initialization:** Before the loop, $k = 0 \ge 0$ and $0^2 = 0 \le n$.
+* **Maintenance:** Suppose $I$ and guard $(k + 1)^2 \le n$ hold. Setting $k' = k + 1$ gives $k' \ge 1 > 0$ and $(k')^2 = (k+1)^2 \le n$.
+* **Termination Implication:** On exit, $k^2 \le n$ (from $I$) and $(k+1)^2 > n$ (from $\neg B$), which together define $k = \lfloor \sqrt{n} \rfloor$.
+* **Variant:** Let $V(k) = \lfloor \sqrt{n} \rfloor - k + 1$? Simpler: $V(k) = n + 1 - k$. Whenever $(k+1)^2 \le n$, $k < \sqrt{n} \le n$, so $V(k) \ge 2 > 0$, and incrementing $k$ reduces $V$ by $1$.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-half-open-binary-search" type="construct" level="transfer" title="Half-Open Interval Binary Search [lo, hi)">
+
+Rewrite binary search to maintain a **half-open** interval $[lo, hi)$ initialized as `lo = 0, hi = len(arr)`. State the loop guard, both boundary updates, and prove the variant $V = hi - lo$ strictly decreases without ever stalling.
+
+<ExerciseSolution hint="On half-open [lo, hi), the interval is empty when lo == hi, and excluding mid on the right means setting hi = mid.">
+
+**Solution:**
+
+```python
+def binary_search_half_open(arr, target):
+    lo, hi = 0, len(arr)
+    while lo < hi:
+        mid = lo + (hi - lo) // 2
+        if arr[mid] == target:
+            return mid
+        elif arr[mid] < target:
+            lo = mid + 1
+        else:
+            hi = mid
+    return -1
+```
+
+* **Invariant:** Any occurrence of `target` lies in $[lo, hi)$, with $0 \le lo \le hi \le n$.
+* **Variant $V = hi - lo$:** Under `lo < hi`, $V \ge 1$ and $lo \le mid < hi$.
+  - If `arr[mid] < target`, `lo' = mid + 1 > lo`, so $V' = hi - (mid + 1) \le hi - lo - 1 = V - 1$.
+  - If `arr[mid] > target`, `hi' = mid < hi`, so $V' = mid - lo \le (hi - 1) - lo = V - 1$.
+* Because $hi$ excludes the right endpoint, `hi = mid` strictly shrinks $V$!
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-negative-variant-trap" type="negate" level="application" title="Counterexample When Variant Boundedness Fails">
+
+A loop uses floating-point decrement `x = 1.0; while x > 0.0: x = x / 2.0`. Explain why <Ref id="loop-variant-theorem" /> does not apply directly to $V(x) = x$, and determine whether the Python loop actually terminates or runs forever.
+
+<ExerciseSolution hint="Check both real arithmetic (where x/2 > 0 forever) and IEEE-754 binary64 underflow.">
+
+**Solution:**
+
+1. In exact real arithmetic, $V(x) = x$ is not integer-valued and decreases by $x/2$ rather than at least $1$, so real $x > 0$ never reaches $0$ (infinite loop in $\mathbb{R}$).
+2. In IEEE-754 binary64, dividing by $2$ decrements the exponent until $x$ reaches the smallest positive subnormal $2^{-1074}$, after which `2.0**(-1074) / 2.0` underflows to `0.0` in 1075 iterations! Thus the machine loop terminates only via finite-precision underflow, not via a real-number variant.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-fast-exp-invariant" type="prove" level="synthesis" title="Invariant Proof for Exponentiation by Squaring" challenge={true}>
+
+Prove partial correctness and termination of iterative exponentiation by squaring for integer $n \ge 0$:
+```python
+def pow_iter(base, n):
+    acc = 1
+    p = base
+    k = n
+    while k > 0:
+        if k % 2 == 1:
+            acc = acc * p
+        p = p * p
+        k = k // 2
+    return acc
+```
+
+<ExerciseSolution hint="Relate the remaining work p^k and accumulated product acc to base^n.">
+
+**Solution:**
+
+* **Invariant $I$:** $k \ge 0$ is an integer and $\text{acc} \cdot p^k = \text{base}^n$.
+* **Initialization:** Initially $k = n \ge 0$, $\text{acc} = 1$, $p = \text{base}$, so $1 \cdot \text{base}^n = \text{base}^n$.
+* **Maintenance:** Suppose $I$ and $k > 0$.
+  - *Case 1 ($k = 2m$ even):* $\text{acc}' = \text{acc}$, $p' = p^2$, $k' = m \ge 0$. Then $\text{acc}' \cdot (p')^{k'} = \text{acc} \cdot (p^2)^m = \text{acc} \cdot p^{2m} = \text{base}^n$.
+  - *Case 2 ($k = 2m + 1$ odd):* $\text{acc}' = \text{acc} \cdot p$, $p' = p^2$, $k' = m \ge 0$. Then $\text{acc}' \cdot (p')^{k'} = (\text{acc} \cdot p) \cdot (p^2)^m = \text{acc} \cdot p^{2m+1} = \text{base}^n$.
+* **Termination Implication:** When $k > 0$ becomes false, $k \ge 0$ forces $k = 0$, yielding $\text{acc} \cdot p^0 = \text{acc} = \text{base}^n$.
+* **Variant:** $V(k) = k > 0$ decreases to $\lfloor k/2 \rfloor \le k - 1$ whenever $k \ge 1$, halting in $\lfloor \log_2 n \rfloor + 1$ steps for $n \ge 1$. ∎
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-lower-bound-search" type="tool" level="application" title="Complete Lower-Bound Binary Search (bisect_left)">
+
+Complete the function so it returns the smallest index `i` with `arr[i] >= target` (or `len(arr)` if all elements are smaller than `target`).
+
+<CodeExercise
+  client:load
+  title="Complete bisect_left boundary search"
+  code={`def lower_bound(arr, target):
+    lo, hi = 0, len(arr)
+    while lo < hi:
+        mid = lo + (hi - lo) // 2
+        if arr[mid] < target:
+            lo = [!blank!]
+        else:
+            hi = [!blank!]
+    return lo`}
+  answers={["mid + 1", "mid"]}
+  explanation="Using half-open bounds [lo, hi), when arr[mid] < target the answer must lie strictly to the right (lo = mid + 1); when arr[mid] >= target, mid itself remains a valid candidate (hi = mid)."
+/>
+
+<ExerciseSolution hint="Keep all indices i < lo strictly below target and all indices i >= hi at least target.">
+
+At every iteration, `arr[0..lo-1] < target` and `arr[hi..n-1] >= target`. When `lo == hi`, `lo` is the exact partition boundary—the smallest index whose element is $\ge \text{target}$.
+
+</ExerciseSolution>
+
+</Exercise>
+
+</ExerciseSet>
+
+## References & Further Reading
+
+* Cormen, T. H., Leiserson, C. E., Rivest, R. L., & Stein, C. (2022). *Introduction to Algorithms* (4th ed.), Ch. 2. MIT Press.
+* Bentley, J. (2000). *Programming Pearls* (2nd ed.), Column 4: Writing Correct Programs. Addison-Wesley.
+* Gries, D. (1981). *The Science of Programming*, Ch. 11–13. Springer.
+* [UC Berkeley Composing Programs: Control](https://composingprograms.com/pages/15-control.html).

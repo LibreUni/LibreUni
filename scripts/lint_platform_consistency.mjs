@@ -380,7 +380,7 @@ for (const file of componentFiles) {
 }
 
 // 3. Evaluate exercise type and distractor anti-patterns across modules
-const activeCourses = ['calculus-intro', 'computer-architecture', 'operating-systems', 'database-systems'];
+const activeCourses = ['calculus-intro', 'computer-architecture', 'operating-systems', 'database-systems', 'intro-programming-cs'];
 for (const courseId of activeCourses) {
   let structure;
   try {

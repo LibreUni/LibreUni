@@ -12,6 +12,8 @@ const A11Y_ROUTES = [
   { name: 'calculus limits and assessments', url: 'http://127.0.0.1:4321/lessons/calculus-intro/limits.html' },
   { name: 'calculus problem sets', url: 'http://127.0.0.1:4321/lessons/calculus-intro/limits-derivatives-problems.html' },
   { name: 'OS scheduler lab and code exercise', url: 'http://127.0.0.1:4321/lessons/operating-systems/scheduler-lab.html' },
+  { name: 'intro programming loop invariants', url: 'http://127.0.0.1:4321/lessons/intro-programming-cs/control-flow-and-loop-invariants.html' },
+  { name: 'intro programming problem set', url: 'http://127.0.0.1:4321/lessons/intro-programming-cs/computation-state-problems.html' },
   { name: 'courses catalog', url: 'http://127.0.0.1:4321/courses.html' },
   { name: 'development telemetry', url: 'http://127.0.0.1:4321/development.html' },
   { name: 'learning path', url: 'http://127.0.0.1:4321/careers/software-engineer.html' },

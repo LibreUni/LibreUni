@@ -1,6 +1,6 @@
 # Reference curriculum
 
-Accepted scope: 2026-09-14 (updated 2026-10-06 via D-0008). Computer Architecture, Operating Systems, Database Systems, and Introduction to Calculus are the active courses. Their purpose is to establish reusable examples of substantive teaching, meaningful diagrams and interaction, and demanding assessment before the catalog grows again. Selection is not certification that every lesson has reached that standard.
+Accepted scope: 2026-09-14 (updated 2026-10-06 via D-0008 and 2026-12-01 via D-0019). Introduction to Programming & Computer Science, Computer Architecture, Operating Systems, Database Systems, and Introduction to Calculus are the active courses. Their purpose is to establish reusable examples of substantive teaching, meaningful diagrams and interaction, and demanding assessment before the catalog grows again. Selection is not certification that every lesson has reached that standard.
 
 The former ten-course computing-core design and retired course/path sources were removed from the active tree and remain recoverable from Git history. None of those retired materials are part of the site, search, books, or active-course validation.
 
@@ -8,12 +8,13 @@ The former ten-course computing-core design and retired course/path sources were
 
 | Course | Central question | Course design and sources | Evidence, not a widget quota |
 | --- | --- | --- | --- |
+| Introduction to Programming & Computer Science | How do formal computational models, structured abstractions, invariant-preserving algorithms, and empirical verification turn a specification into a provably correct, scalable program? | [Intro Programming & CS crosswalk](INTRO_PROGRAMMING_CS.md) | IEEE-754 and loop-invariant traces; environment frames and structural induction; ADT representation invariants; Master Theorem & decision-tree lower bounds; recursive-descent AST evaluator capstone |
 | Introduction to Calculus | How do limits resolve the $0/0$ rate and infinite-sum paradoxes into rigorous continuous mathematics? | [Calculus manifest](../../src/data/course-manifests/calculus-intro.yml) | Single-claim interactive playgrounds with static twins; epsilon-delta proofs; theorem-driven derivation; complete diagnostic solutions |
 | Computer Architecture | How does a machine execute a program, and what limits its performance? | [Architecture crosswalk](COMPUTER_ARCHITECTURE.md) | Representation and instruction traces; pipeline hazards; cache mapping; quantitative design with stated limits |
 | Operating Systems | How does concurrent privileged code provide protected, persistent abstractions? | [OS crosswalk](OPERATING_SYSTEMS.md) | Pinned kernel labs; schedule and memory traces; device ownership; crash-state analysis and a verified kernel change |
 | Database Systems | Which facts survive queries, concurrent updates, failures, and hostile access? | [Database crosswalk](DATABASE_SYSTEMS.md) | Exact query results; schema/invariant reasoning; plans and cost models; transaction/recovery traces and an adversarial capstone |
 
-The canonical career roadmap is [Software Engineer](../../src/content/careers/software-engineer.json). It maps the core programming languages to focus on, four technical skill pillars, canonical books and open curricula, and a four-stage study sequence linking Introduction to Calculus, Computer Architecture, Operating Systems Engineering, and Database Systems with their practice and capstone pages. Course hours are summed from lesson estimates rather than independently advertised by the roadmap. Preparation, hardware/toolchain setup, and external reading remain separate commitments.
+The canonical career roadmap is [Software Engineer](../../src/content/careers/software-engineer.json). It maps the core programming languages to focus on, four technical skill pillars, canonical books and open curricula, and a four-stage study sequence linking Introduction to Programming & Computer Science, Introduction to Calculus, Computer Architecture, Operating Systems Engineering, and Database Systems with their practice and capstone pages. Course hours are summed from lesson estimates rather than independently advertised by the roadmap. Preparation, hardware/toolchain setup, and external reading remain separate commitments.
 
 ## Reuse contract for future work
 

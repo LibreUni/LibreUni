@@ -1,0 +1,268 @@
+---
+title: Asymptotic Analysis and Recurrence Relations
+kind: lesson
+course: intro-programming-cs
+description: Formal Big-O, Big-Omega, and Big-Theta definitions, machine-independent operation counting, recursion trees, and the three cases of the Master Theorem.
+estimatedMinutes: 480
+prerequisites:
+  - Logarithms, geometric series, and algebraic inequalities
+  - Recursive function evaluation and induction
+outcomes:
+  - Prove and refute asymptotic relationships directly from the c and n_0 quantifier definition
+  - Distinguish worst-case, best-case, and average-case bounds from asymptotic notation ($O$, $\Omega$, $\Theta$)
+  - Solve divide-and-conquer recurrences via recursion trees and the Master Theorem
+assessment: Prove a tight Theta bound from first principles, construct a counterexample disproving an invalid Big-O claim, and solve unseen Master Theorem recurrences across all three regimes.
+omissions:
+  - Akra-Bazzi generalization for unequal subproblem splits belongs to Advanced Algorithms.
+  - Hardware instruction-level pipeline stalls and L1/L2 cache miss models belong to Computer Architecture.
+---
+import MathStatement from '../../../components/MathStatement.astro';
+import MathProof from '../../../components/MathProof.astro';
+import Ref from '../../../components/Ref.astro';
+import Figure from '../../../components/Figure.astro';
+import Quiz from '../../../components/Quiz';
+import CodeRunner from '../../../components/CodeRunner';
+import CodeExercise from '../../../components/CodeExercise';
+import FillInExercise from '../../../components/FillInExercise';
+import CaseStudy from '../../../components/CaseStudy';
+import PlantUML from '../../../components/PlantUML.astro';
+import ExerciseSet from '../../../components/ExerciseSet.astro';
+import Exercise from '../../../components/Exercise.astro';
+import ExerciseSolution from '../../../components/ExerciseSolution.astro';
+
+Wall-clock timing depends on CPU clock frequency, background OS load, and interpreter version. A quadratic $O(n^2)$ loop in C can outrun an $O(n \log n)$ sort in Python at $n = 10$, yet lose by four orders of magnitude at $n = 10^6$. **Asymptotic analysis** separates hardware constant factors from intrinsic scaling laws as input size $n \to \infty$.
+
+## Formal Asymptotic Bounds
+
+Rather than equating "$O(n)$" with "worst case", asymptotic notation classifies **mathematical functions** $f: \mathbb{N} \to \mathbb{R}_{\ge 0}$ independently of whether $f(n)$ measures worst-case time, best-case comparisons, or peak heap memory.
+
+{/* Source tracking: Formal asymptotic definitions and Master Theorem synthesized from Cormen et al., Introduction to Algorithms (4th ed.), Ch. 3–4, and Lehman, Leighton, Meyer, MIT 6.042J Ch. 14. */}
+
+<MathStatement id="asymptotic-bounds-def" kind="definition" title="Asymptotic Order Notation">
+
+Let $f, g: \mathbb{N} \to \mathbb{R}_{> 0}$. Then $f \in O(g)$ if $\exists c > 0, n_0 \in \mathbb{N}$ with $0 \le f(n) \le c\,g(n)$ for $n \ge n_0$; $f \in \Omega(g)$ if $0 \le c\,g(n) \le f(n)$ for $n \ge n_0$; and $f \in \Theta(g)$ iff both $f \in O(g)$ and $f \in \Omega(g)$ hold.
+
+</MathStatement>
+
+**Worked Example 1 (Proving $3n^2 + 7n + 10 \in \Theta(n^2)$).**
+* **Upper bound:** For all $n \ge 1$, $7n \le 7n^2$ and $10 \le 10n^2$, so $3n^2 + 7n + 10 \le 20 n^2$. Choosing $c_2 = 20, n_0 = 1$ proves $O(n^2)$.
+* **Lower bound:** For all $n \ge 1$, $7n + 10 > 0$, so $3n^2 + 7n + 10 \ge 3 n^2$. Choosing $c_1 = 3, n_0 = 1$ proves $\Omega(n^2)$.
+Hence $3n^2 + 7n + 10 \in \Theta(n^2)$.
+
+**Counterexample (Why $2^{2n} \notin O(2^n)$ despite looking "exponential").** Suppose $2^{2n} \le c \cdot 2^n$ for all $n \ge n_0$ and some constant $c > 0$. Dividing both sides by $2^n$ forces $2^n \le c$ for *every* $n \ge n_0$—impossible because $2^n$ grows unboundedly! Constant factors in the **exponent** change the asymptotic class completely.
+
+<Figure id="fig-asymptotic-growth" />
+
+<Quiz
+  client:load
+  title="Asymptotic bounds and worst-case versus Big-O distinction"
+  question="Evaluate the following claims regarding asymptotic growth notation."
+  options={[
+    { id: '1', text: 'If $f(n) = 5n \\log_2 n + 100n$, then $f(n) \\in O(n^2)$ is mathematically true, though $\\Theta(n \\log n)$ is tighter.', isCorrect: true },
+    { id: '2', text: 'Saying an algorithm runs in $\\Omega(n \\log n)$ worst-case time means at least one input of size $n$ requires $\\Omega(n \\log n)$ steps.', isCorrect: true },
+    { id: '3', text: 'Big-O notation means worst-case runtime while Big-Omega always refers exclusively to best-case runtime.', isCorrect: false },
+    { id: '4', text: 'Since $\\log_2 n$ and $\\ln n$ differ by a constant factor $\\ln 2$, $2^{\\log_2 n}$ and $2^{\\ln n}$ belong to the same $\\Theta$ class.', isCorrect: false }
+  ]}
+  explanation="Big-O gives an upper bound on any function (worst-case, best-case, or space); $O(n \\log n) \\subseteq O(n^2)$ so $O(n^2)$ is true though loose. Meanwhile $2^{\\log_2 n} = n$, whereas $2^{\\ln n} = n^{\\ln 2} \\approx n^{0.693}$ — exponents cannot drop constant factors!"
+/>
+
+## Recursion Trees and the Master Theorem
+
+Divide-and-conquer algorithms split an input of size $n$ into $a \ge 1$ subproblems of size $n / b$ ($b > 1$) and spend $f(n)$ combining their results: $T(n) = a T(n / b) + f(n)$. Expanding the recursion tree reveals a geometric contest between the work at the **root** ($f(n)$) and the total number of **leaves** ($n^{\log_b a}$).
+
+<PlantUML code={`@startuml
+skinparam shadowing false
+rectangle "Level 0: work = f(n)" as L0 #EEF2FF
+rectangle "Level 1: a nodes, work = a * f(n/b)" as L1 #E0F2FE
+rectangle "Level k: a^k nodes, work = a^k * f(n/b^k)" as L2 #DCFCE7
+rectangle "Leaves (depth log_b n): n^(log_b a) leaves" as L3 #FEF3C7
+L0 --> L1 : "branch factor a"
+L1 --> L2 : "size shrinks by b"
+L2 --> L3 : "base case T(1)"
+@enduml`} />
+
+<MathStatement id="master-theorem" kind="theorem" title="Master Theorem (Simplified Polynomial Form)" proofId="master-theorem-proof">
+
+For $a \ge 1, b > 1$, $d \ge 0$, and $T(n) = a T(n / b) + \Theta(n^d)$ with $T(1) = \Theta(1)$:
+1. $a > b^d \implies T(n) = \Theta(n^{\log_b a})$ (leaf-dominated);
+2. $a = b^d \implies T(n) = \Theta(n^d \log n)$ (balanced levels);
+3. $a < b^d \implies T(n) = \Theta(n^d)$ (root-dominated).
+
+</MathStatement>
+
+<MathProof id="master-theorem-proof" for="master-theorem" collapsible>
+
+Assume $n = b^k$ ($k = \log_b n$) and $f(n) = c n^d$. At depth $j \in \{0, \dots, k-1\}$, there are $a^j$ subproblems each of size $n / b^j$, contributing level work:
+
+$$W_j = a^j \cdot c \left(\frac{n}{b^j}\right)^d = c n^d \left(\frac{a}{b^d}\right)^j.$$
+
+Adding the $a^k = n^{\log_b a}$ base leaves gives $T(n) = \Theta(n^{\log_b a}) + c n^d \sum_{j=0}^{k-1} r^j$ with ratio $r = \frac{a}{b^d}$:
+* **Case 1 ($r > 1$):** The geometric sum is dominated by its final term $r^{k-1}$, giving $\Theta(n^d \cdot (a/b^d)^k) = \Theta(a^k) = \Theta(n^{\log_b a})$.
+* **Case 2 ($r = 1$):** All $k$ terms equal $1$, yielding $c n^d \cdot k = \Theta(n^d \log n)$.
+* **Case 3 ($r < 1$):** The convergent series $\sum_{j=0}^\infty r^j = \frac{1}{1-r} = \Theta(1)$ is bounded by a constant multiple of the root, yielding $\Theta(n^d)$. ∎
+
+</MathProof>
+
+**Worked Example 2 (Karatsuba vs schoolbook integer multiplication).** Schoolbook $n$-digit multiplication splits into $4$ half-size products ($a = 4, b = 2$) plus $O(n)$ additions ($d = 1$): $a = 4 > 2^1$, giving Case 1 $\Theta(n^{\log_2 4}) = \Theta(n^2)$. Karatsuba's identity reduces $4$ products to $3$ ($a = 3, b = 2, d = 1$): Case 1 now gives $\Theta(n^{\log_2 3}) \approx \Theta(n^{1.585})$, strictly beating quadratic scaling!
+
+<CodeRunner
+  client:load
+  title="Verify balanced recurrence T(n) = 2T(n/2) + n operation counts"
+  language="python"
+  code={`import math
+
+def count_merge_ops(n):
+    if n <= 1:
+        return 0
+    mid = n // 2
+    return count_merge_ops(mid) + count_merge_ops(n - mid) + n
+
+for n in [8, 16, 32, 64, 128]:
+    ops = count_merge_ops(n)
+    print(f"n={n:3d}: ops={ops:4d}, n*log2(n)={int(n * math.log2(n)):4d}")`}
+  output={`n=  8: ops=  24, n*log2(n)=  24
+n= 16: ops=  64, n*log2(n)=  64
+n= 32: ops= 160, n*log2(n)= 160
+n= 64: ops= 384, n*log2(n)= 384
+n=128: ops= 896, n*log2(n)= 896`}
+/>
+
+<FillInExercise
+  client:load
+  title="Apply the Master Theorem to binary search and Strassen-style splits"
+  prompt={`For binary search, $T(n) = T(n/2) + \\Theta(1)$ has $a = 1, b = 2, d = 0$. Since $a = b^d = 1$, Case 2 gives $T(n) = $ [!blank!]. For $T(n) = 7 T(n/2) + \\Theta(n^2)$, Case 1 yields $\\Theta(n^{\\log_2 k})$ with $k = $ [!blank!].`}
+  answers={[["\\Theta(\\log n)", "Theta(log n)", "O(log n)"], "7"]}
+  explanation="For binary search a = 1 = 2^0, so Case 2 multiplies n^0 by log n to yield Theta(log n). For Strassen matrix multiplication, a = 7 > 2^2 = 4, yielding Theta(n^(log_2 7))."
+/>
+
+## Interpreting Empirical Benchmarks Alongside Theory
+
+Empirical timing can mislead when hidden $O(n)$ allocations (like Python list slicing `arr[:mid]`) or constant-factor crossover thresholds obscure asymptotics.
+
+<CaseStudy
+  client:load
+  title="Choosing a hybrid threshold between O(n log n) and O(n^2)"
+  scenario="On a production runtime, recursive Merge Sort beats Insertion Sort for n >= 64, yet for small subarrays (n <= 16) Insertion Sort runs 3x faster due to zero auxiliary list allocation and tight cache locality."
+  question="Which engineering decision combines small-n constant efficiency with large-n asymptotic scaling?"
+  options={[
+    { id: '1', text: 'Switch Merge Sort base cases with `len <= 16` to in-place Insertion Sort while keeping $\\Theta(n \\log n)$ recursion above $16$.', isCorrect: true },
+    { id: '2', text: 'Use pure Insertion Sort for all input sizes because microbenchmarks at `n = 16` showed a 3x speedup.', isCorrect: false },
+    { id: '3', text: 'Increase the base-case cutoff to `n <= 10000` so Merge Sort never runs on typical arrays.', isCorrect: false },
+    { id: '4', text: 'Replace Merge Sort with naive Fibonacci-style branching to reduce allocation overhead.', isCorrect: false }
+  ]}
+  explanation="Hybrid sorting (used by Timsort and introsort) uses Insertion Sort only on bounded constant-size blocks k <= 16, adding O(k^2) = O(1) per block while preserving global Theta(n log n) scaling."
+/>
+
+<CodeExercise
+  client:load
+  title="Compute Master Theorem case exponent ratio"
+  code={`import math
+
+def master_case(a: int, b: float, d: float) -> str:
+    crit = math.log(a, b)
+    if abs(crit - d) < 1e-9:
+        return "Case 2: Theta(n^d log n)"
+    elif crit > [!blank!]:
+        return "Case 1: Theta(n^(log_b a))"
+    return "Case 3: Theta(n^d)"`}
+  answers={["d"]}
+  explanation="Comparing the critical exponent log_b(a) against combine exponent d immediately classifies Case 1 (log_b(a) > d), Case 2 (equal), or Case 3 (log_b(a) < d)."
+/>
+
+## Deliberate Omissions
+
+* **Non-polynomial combine costs such as $T(n) = 2 T(n/2) + n \log n$:** Case 2 extensions with $\log^k n$ factors and the general Akra-Bazzi integral belong to Algorithms.
+* **Smoothed analysis and randomized expectation proofs:** Detailed probabilistic analysis of randomized structures is deferred beyond this core recurrence unit.
+
+## Exercises
+
+<ExerciseSet>
+
+<Exercise id="ex-prove-big-o-direct" type="prove" level="application" title="Direct Witness Proof for Polynomial Big-O">
+
+Using <Ref id="asymptotic-bounds-def" />, find explicit positive constants $c$ and $n_0$ proving $4n^3 - 10n^2 + 5 \in O(n^3)$ and $4n^3 - 10n^2 + 5 \in \Omega(n^3)$.
+
+<ExerciseSolution hint="Choose n_0 large enough so 4n^3 dominates 10n^2 (e.g., n >= 5 gives 10n^2 <= 2n^3).">
+
+**Proof:**
+
+* **Upper bound:** For all $n \ge 1$, $-10n^2 \le 0$ and $5 \le 5n^3$, so $4n^3 - 10n^2 + 5 \le 9n^3$. Witness $c_2 = 9, n_0 = 1$.
+* **Lower bound:** For $n \ge 5$, $10n^2 \le 2n^3$, so $4n^3 - 10n^2 + 5 \ge 4n^3 - 2n^3 = 2n^3$. Witness $c_1 = 2, n_0 = 5$. ∎
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-refute-big-o" type="negate" level="application" title="Disprove a False Exponential Big-O Claim">
+
+Prove that $n! \notin O(3^n)$ using <Ref id="asymptotic-bounds-def" />.
+
+<ExerciseSolution hint="Assume n! <= c * 3^n for n >= n_0, and compare the ratio n! / 3^n as n grows past 6.">
+
+**Proof:**
+
+Suppose for contradiction there exist $c > 0$ and $n_0$ such that $n! \le c \cdot 3^n$ for all $n \ge n_0$. For any $n > 6$:
+$$\frac{n!}{3^n} = \frac{1 \cdot 2 \cdot 3 \cdot 4 \cdot 5 \cdot 6}{3^6} \cdot \prod_{k=7}^{n} \frac{k}{3} \ge \frac{720}{729} \cdot 2^{n - 6}.$$
+As $n \to \infty$, $\frac{720}{729} \cdot 2^{n-6} \to \infty$, exceeding every constant $c$. Contradiction! Thus $n! \notin O(3^n)$. ∎
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-slicing-recurrence-trap" type="describe" level="transfer" title="Cost of List Slicing Inside Recursive Binary Search">
+
+An implementation writes recursive binary search as `def rbs(arr, t): ... return rbs(arr[mid+1:], t)` using Python list slicing. Write the exact recurrence $T(n)$ for this implementation and solve it via <Ref id="master-theorem" />.
+
+<ExerciseSolution hint="Slicing arr[mid+1:] copies O(n) elements at every recursive call, turning Theta(1) per level into Theta(n).">
+
+**Solution:**
+
+Slicing `arr[:mid]` or `arr[mid+1:]` allocates and copies $\Theta(n)$ references at every call! Thus $T(n) = T(n / 2) + \Theta(n)$ ($a = 1, b = 2, d = 1$). Since $a = 1 < b^1 = 2$, Case 3 of <Ref id="master-theorem" /> gives $T(n) = \Theta(n)$ instead of $\Theta(\log n)$! Passing `(lo, hi)` indices avoids copying and restores $\Theta(\log n)$.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-master-cases-set" type="verify" level="application" title="Classify Four Recurrences via Master Theorem">
+
+Solve each recurrence using <Ref id="master-theorem" />:
+1. $T(n) = 2 T(n/4) + \Theta(\sqrt{n})$
+2. $T(n) = 8 T(n/2) + \Theta(n^2)$
+3. $T(n) = 3 T(n/2) + \Theta(n^2)$
+4. $T(n) = 4 T(n/2) + \Theta(n^2)$
+
+<ExerciseSolution hint="Compute log_b(a) and compare with d for each case (with d = 0.5 for sqrt(n)).">
+
+**Solution:**
+
+1. $a = 2, b = 4, d = 0.5$: $b^d = 4^{0.5} = 2 = a \implies$ Case 2: $\Theta(\sqrt{n} \log n)$.
+2. $a = 8, b = 2, d = 2$: $a = 8 > b^2 = 4 \implies$ Case 1: $\Theta(n^{\log_2 8}) = \Theta(n^3)$.
+3. $a = 3, b = 2, d = 2$: $a = 3 < b^2 = 4 \implies$ Case 3: $\Theta(n^2)$.
+4. $a = 4, b = 2, d = 2$: $a = 4 = b^2 = 4 \implies$ Case 2: $\Theta(n^2 \log n)$.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-unbalanced-tree" type="construct" level="synthesis" title="Asymptotic Bound for Unbalanced Quicksort Partition" challenge={true}>
+
+Suppose a sorting recursion always splits an array of size $n$ into subproblems of size $1$ and $n - 1$, spending $c n$ work to partition: $T(n) = T(n - 1) + c n$ ($T(1) = c$). Why does <Ref id="master-theorem" /> not apply, and what is the exact closed-form bound for $T(n)$?
+
+<ExerciseSolution hint="Expand T(n) = c*n + c*(n-1) + ... + c*1 into an arithmetic series.">
+
+**Solution:**
+
+The Master Theorem requires multiplicative reduction $n / b$ with $b > 1$, whereas $n - 1$ is additive reduction. Unrolling the recurrence directly sums the arithmetic series:
+$$T(n) = c \sum_{k=1}^{n} k = c \frac{n(n+1)}{2} = \Theta(n^2).$$ ∎
+
+</ExerciseSolution>
+
+</Exercise>
+
+</ExerciseSet>
+
+## References & Further Reading
+
+* Cormen, T. H., Leiserson, C. E., Rivest, R. L., & Stein, C. (2022). *Introduction to Algorithms* (4th ed.), Ch. 3–4. MIT Press.
+* Lehman, E., Leighton, F. T., & Meyer, A. R. (2015). [Mathematics for Computer Science (MIT 6.042J)](https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-spring-2015/), Ch. 14: Asymptotics.
+* Guttag, J. V. (2021). *Introduction to Computation and Programming Using Python* (3rd ed.), Ch. 11. MIT Press.

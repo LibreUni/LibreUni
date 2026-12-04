@@ -1,0 +1,323 @@
+---
+title: Syntax, Recursive-Descent Parsing, and Evaluation
+kind: lesson
+course: intro-programming-cs
+description: Context-free grammars, lexical tokenization, operator precedence via recursive-descent parsing, Abstract Syntax Trees, and mutually recursive eval-apply interpretation.
+estimatedMinutes: 420
+prerequisites:
+  - Environment frames, lexical closures, and structural recursion
+  - Tree traversal and state-transition models
+outcomes:
+  - Separate flat lexical scanning from hierarchical context-free grammar parsing
+  - Construct an unambiguous recursive-descent parser encoding operator precedence and associativity
+  - Trace mutually recursive eval-apply execution over an Abstract Syntax Tree and lexical environment
+assessment: Extend an expression grammar and recursive-descent evaluator with new operators or bindings while preserving precedence, associativity, and lexical scoping.
+omissions:
+  - LR(k) shift-reduce parser tables and LLVM/machine-code generation belong to Compilers.
+  - Static Hindley-Milner type inference belongs to Programming Languages.
+---
+import MathStatement from '../../../components/MathStatement.astro';
+import MathProof from '../../../components/MathProof.astro';
+import Ref from '../../../components/Ref.astro';
+import Quiz from '../../../components/Quiz';
+import CodeRunner from '../../../components/CodeRunner';
+import CodeExercise from '../../../components/CodeExercise';
+import FillInExercise from '../../../components/FillInExercise';
+import CaseStudy from '../../../components/CaseStudy';
+import PlantUML from '../../../components/PlantUML.astro';
+import ExerciseSet from '../../../components/ExerciseSet.astro';
+import Exercise from '../../../components/Exercise.astro';
+import ExerciseSolution from '../../../components/ExerciseSolution.astro';
+import AstEvaluatorPlayground from '../../../components/playgrounds/AstEvaluatorPlayground';
+
+Evaluating a string like `"2 + 3 * (4 + 1)"` directly from left to right yields `25` instead of `17`, and flat regular expressions cannot even match arbitrary nested parentheses `( ( ... ) )`. Building a language processor splits cleanly into three stages: **lexing** characters into tokens, **parsing** tokens into a hierarchical **Abstract Syntax Tree (AST)** governed by a context-free grammar, and **evaluating** the AST against an environment (<Ref id="environment-frame-definition" />).
+
+## Lexing, Context-Free Grammars, and Precedence
+
+A **tokenizer (lexer)** scans the raw character stream once in $O(n)$ time, discarding whitespace and grouping contiguous characters into typed tokens (`NUM`, `IDENT`, `LET`, `+`, `*`, `(`, `)`). A **context-free grammar (CFG)** then specifies how tokens combine recursively into nested phrases.
+
+{/* Source tracking: Recursive-descent parsing and metacircular eval-apply synthesized from Abelson & Sussman, SICP Ch. 4.1, and DeNero, Composing Programs Ch. 3.5. */}
+
+<MathStatement id="cfg-ast-definition" kind="definition" title="Unambiguous Arithmetic Context-Free Grammar">
+
+An **expression grammar** stratified by precedence separates additive expressions ($E$), multiplicative terms ($T$), and atomic or parenthesized factors ($F$):
+
+$$E \to T \mid E + T \mid E - T, \qquad T \to F \mid T * F \mid T / F, \qquad F \to \text{NUM} \mid \text{IDENT} \mid (\,E\,).$$
+
+Because multiplication ($T$) sits strictly below addition ($E$) in the grammar hierarchy, every valid token sequence has a **unique** parse tree where `*` binds tighter than `+` and operators associate left-to-right.
+
+</MathStatement>
+
+**Worked Example 1 (Ambiguous grammar counterexample).** Contrast the stratified grammar above with the flat ambiguous grammar $E \to E + E \mid E * E \mid \text{NUM}$. On input `2 + 3 * 4`, the flat grammar admits two distinct parse trees: `(+ 2 (* 3 4)) = 14` and `(* (+ 2 3) 4) = 20`! Stratifying into $E \to T$ and $T \to F$ removes the ambiguity structurally without ad-hoc precedence hacks.
+
+**Left-Recursion Pitfall:** Calling `parse_E()` immediately at the start of `parse_E()` for the rule $E \to E + T$ causes infinite recursion! In **recursive-descent parsing**, rewrite left-recursive rules using iteration: parse one $T$, then loop `while peek() in ('+', '-'):` consuming the operator and the next $T$, building the left-associative AST node `('+', left, right)` iteratively.
+
+<PlantUML code={`@startuml
+skinparam shadowing false
+rectangle "Source String\\n'2 + 3 * (4 + 1)'" as SRC #EEF2FF
+rectangle "Lexer\\n[NUM(2), +, NUM(3), *, (, ...]" as LEX #E0F2FE
+rectangle "Recursive-Descent Parser\\nAST: (+ 2 (* 3 (+ 4 1)))" as AST #DCFCE7
+rectangle "Eval / Apply Engine\\nEnv {} -> Value 17" as EVAL #FEF3C7
+SRC --> LEX : "O(n) scan"
+LEX --> AST : "E -> T -> F"
+AST --> EVAL : "post-order eval"
+@enduml`} />
+
+## Mutually Recursive Eval–Apply Interpretation
+
+Once the AST is built, an interpreter reduces expressions to values via two mutually recursive functions—**`eval(expr, env)`** and **`apply(proc, args)`**—forming the foundational cycle of programming language semantics.
+
+<MathStatement id="eval-apply-mutual-recursion" kind="theorem" title="Metacircular Eval–Apply Soundness" proofId="eval-apply-proof" dependsOn={[{ id: 'environment-frame-definition' }, { id: 'cfg-ast-definition' }]}>
+
+In a lexical-scope interpreter: <code>eval(node, env)</code> evaluates AST nodes and builds closures pairing <code>(param, body, env)</code>, while <code>apply(closure, arg)</code> extends <code>closure.env</code> with <code>param: arg</code> (never caller state) to evaluate <code>closure.body</code> deterministically.
+
+</MathStatement>
+
+<MathProof id="eval-apply-proof" for="eval-apply-mutual-recursion" collapsible>
+
+Prove by induction on evaluation derivation height. Base leaves (`NUM`, `IDENT`, `FN`) either return a constant, resolve deterministically in finite chain `env` (<Ref id="environment-frame-definition" />), or package the definition-time frame `env` inside the closure without reading caller state. For composite nodes (`BinOp`, `Let`, `Call`), each sub-expression has strictly smaller derivation height; by induction operands and procedures reduce deterministically, and `apply` opens a fresh frame extending `closure.env` rather than mutating caller bindings, preserving lexical isolation across arbitrary nested calls. ∎
+
+</MathProof>
+
+<AstEvaluatorPlayground client:load />
+
+<CodeRunner
+  client:load
+  title="Run a complete lexer, recursive-descent parser, and AST evaluator"
+  language="python"
+  code={`def tokenize(src):
+    tokens, i = [], 0
+    while i < len(src):
+        if src[i].isspace():
+            i += 1
+        elif src[i].isdigit():
+            j = i
+            while j < len(src) and src[j].isdigit():
+                j += 1
+            tokens.append(("NUM", int(src[i:j])))
+            i = j
+        elif src[i] in "+*()":
+            tokens.append((src[i], src[i]))
+            i += 1
+        else:
+            raise SyntaxError(f"Bad char {src[i]!r}")
+    return tokens
+
+def parse_expr(tokens):
+    pos = [0]
+    def peek():
+        return tokens[pos[0]] if pos[0] < len(tokens) else None
+    def eat(kind=None):
+        tok = peek()
+        if tok is None or (kind and tok[0] != kind):
+            raise SyntaxError(f"Expected {kind}, got {tok}")
+        pos[0] += 1
+        return tok
+    def expr():
+        node = term()
+        while peek() and peek()[0] == "+":
+            op = eat("+")[0]
+            node = (op, node, term())
+        return node
+    def term():
+        node = factor()
+        while peek() and peek()[0] == "*":
+            op = eat("*")[0]
+            node = (op, node, factor())
+        return node
+    def factor():
+        tok = peek()
+        if tok and tok[0] == "NUM":
+            return ("NUM", eat("NUM")[1])
+        eat("(")
+        inner = expr()
+        eat(")")
+        return inner
+    ast = expr()
+    if pos[0] != len(tokens):
+        raise SyntaxError("Trailing tokens")
+    return ast
+
+def eval_ast(node):
+    if node[0] == "NUM":
+        return node[1]
+    l = eval_ast(node[1])
+    r = eval_ast(node[2])
+    return l + r if node[0] == "+" else l * r
+
+tree = parse_expr(tokenize("2 + 3 * (4 + 1)"))
+print("AST =", tree)
+print("val =", eval_ast(tree))`}
+  output={`AST = ('+', ('NUM', 2), ('*', ('NUM', 3), ('+', ('NUM', 4), ('NUM', 1))))
+val = 17`}
+/>
+
+<Quiz
+  client:load
+  title="Parsing precedence, associativity, and eval-apply"
+  question="Evaluate the following statements about recursive-descent parsing and AST interpretation."
+  options={[
+    { id: '1', text: 'Checking `pos != len(tokens)` after `expr()` prevents silently ignoring trailing unparsed junk tokens.', isCorrect: true },
+    { id: '2', text: 'Left-associative subtraction `10 - 3 - 2` evaluates as `(10 - 3) - 2 = 5` via a `while` loop in `expr()`.', isCorrect: true },
+    { id: '3', text: 'Evaluating `Call(fn, arg)` extends the dynamic caller environment rather than `closure.env`.', isCorrect: false },
+    { id: '4', text: 'Writing a recursive-descent parser directly from `E -> E + T` terminates cleanly without rewriting left recursion.', isCorrect: false }
+  ]}
+  explanation="Checking EOF after parsing rejects invalid trailers like `2 + 3 )`. Using a `while` loop constructs left-associative trees `(10 - 3) - 2 = 5` rather than right-associative `10 - (3 - 2) = 9`, whereas direct left recursion `E -> E + T` loops infinitely."
+/>
+
+<FillInExercise
+  client:load
+  title="Verify precedence placement in stratified grammars"
+  prompt={`To make exponentiation \`^\` bind tighter than multiplication \`*\` and associate right-to-left ($2^{3^2} = 2^9 = 512$), place the exponentiation rule [!blank!] \`term()\` and make its recursive right operand call [!blank!] itself rather than using a left-associative loop.`}
+  answers={["below", ["power", "exponent", "factor"]]}
+  explanation="Lower grammar tiers bind tighter (factor -> power -> term -> expr), and right-recursion `base ^ power()` builds right-associative trees."
+/>
+
+<CaseStudy
+  client:load
+  title="Handling short-circuit boolean operators in an AST evaluator"
+  scenario="An expression language adds `and(a, b)` and `if(cond, then_expr, else_expr)`. A proposal evaluates all child sub-expressions eagerly inside `apply()` before inspecting `cond`, causing `if(x == 0, 0, 10 / x)` to raise `ZeroDivisionError` when `x = 0`."
+  question="How should `eval` process `if` and `and` AST nodes to preserve short-circuit semantics?"
+  options={[
+    { id: '1', text: 'Handle `If` and `And` as special forms inside `eval()` that evaluate `cond` first and skip unevaluated branches.', isCorrect: true },
+    { id: '2', text: 'Evaluate both branches eagerly inside `apply()` and ignore `ZeroDivisionError` unless selected.', isCorrect: false },
+    { id: '3', text: 'Move `if` logic into the lexer so dead branches are stripped during tokenization.', isCorrect: false },
+    { id: '4', text: 'Parse `if` as an ordinary binary operator at lower precedence than `+` inside `term()`.', isCorrect: false }
+  ]}
+  explanation="Special forms (`if`, `and`, `or`, `let`, `fn`) control *whether* and *in what environment* sub-expressions execute, so `eval` must interpret their AST nodes directly without eagerly evaluating all subtrees."
+/>
+
+<CodeExercise
+  client:load
+  title="Extend AST evaluator with Let lexical binding"
+  code={`def eval_node(node, env):
+    tag = node[0]
+    if tag == "NUM":
+        return node[1]
+    if tag == "VAR":
+        return env[node[1]]
+    if tag == "LET":
+        _, name, val_expr, body_expr = node
+        val = eval_node(val_expr, env)
+        new_env = {**env, name: [!blank!]}
+        return eval_node(body_expr, new_env)`}
+  answers={["val"]}
+  explanation="Evaluating `val_expr` in the outer `env` and creating a new extended mapping `{**env, name: val}` evaluates `body_expr` with the inner binding without mutating `env`."
+/>
+
+## Deliberate Omissions
+
+* **Parser generator algorithms (LL(k), LALR(1), Packrat memoization):** Formal table-driven parsing automata belong to Compilers.
+* **Macro expansion and hygienic syntax transformers:** Metalinguistic syntactic extension is explored in Programming Languages.
+
+## Exercises
+
+<ExerciseSet>
+
+<Exercise id="ex-right-assoc-power" type="construct" level="transfer" title="Right-Associative Exponentiation Grammar and Parser">
+
+Add right-associative `^` (higher precedence than `*`) to `parse_expr` (`2 ^ 3 ^ 2` must parse as `('^', 2, ('^', 3, 2)) = 512`, *not* `(2 ^ 3) ^ 2 = 64`).
+
+<ExerciseSolution hint="Insert power() between term() and factor(): base = factor(); if peek() == '^': eat('^'); return ('^', base, power()).">
+
+**Solution:**
+
+```python
+def power():
+    base = factor()
+    if peek() and peek()[0] == "^":
+        eat("^")
+        return ("^", base, power())
+    return base
+```
+Calling `power()` recursively on the right-hand side makes `2 ^ 3 ^ 2` associate right-to-left (`2 ** (3 ** 2) = 512`) while `term()` calls `power()` so `*` sits lower in precedence than `^`.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-closure-env-eval" type="verify" level="application" title="Trace Lexically Scoped Closure Evaluation">
+
+Trace `eval(ast, {})` step-by-step on `let x = 5 in let f = fn y => x + y in let x = 99 in f(3)`, listing every created closure and frame dictionary.
+
+<ExerciseSolution hint="Notice f captures {x: 5}, not {x: 99}!">
+
+**Solution:**
+
+1. `let x = 5`: evaluates body under `env1 = {'x': 5}`.
+2. `let f = fn y => x + y`: produces `Closure(param='y', body=('+', 'x', 'y'), env={'x': 5})`, then binds `env2 = {'x': 5, 'f': Closure}`.
+3. `let x = 99`: creates shadowed `env3 = {'x': 99, 'f': Closure}` (does *not* mutate `Closure.env`).
+4. `f(3)`: evaluates `f` in `env3` ($\to$ `Closure`), `3` ($\to$ `3`), then `apply` creates `call_env = {**Closure.env, 'y': 3} = {'x': 5, 'y': 3}` and evaluates `x + y` $\to$ **`8`**.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-left-assoc-bug" type="negate" level="application" title="Counterexample When Parsing Subtraction Right-Recursively">
+
+Suppose a parser implements `expr()` via `left = term(); if peek() == '-': eat('-'); return ('-', left, expr())`. Exhibit an arithmetic input that evaluates to the wrong result and compute both values.
+
+<ExerciseSolution hint="Test 10 - 4 - 2.">
+
+**Solution:**
+
+Input: `10 - 4 - 2`.
+* **True left-associative value:** `(10 - 4) - 2 = 4`.
+* **Broken right-recursive parser:** parses `('-', 10, ('-', 4, 2))`, evaluating `10 - (4 - 2) = 8`!
+Replacing recursion with a `while peek() in ('+', '-'):` loop fixes associativity.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-lexer-ident-vs-kw" type="describe" level="application" title="Maximal Munch in Lexical Scanning">
+
+Why must a lexer read the entire alphanumeric word `"letter"` as a single `IDENT("letter")` token rather than emitting `LET` followed by `IDENT("ter")`?
+
+<ExerciseSolution hint="Contrast longest-match (maximal munch) scanning against prefix matching.">
+
+**Solution:**
+
+Under **maximal munch**, the lexer scans the longest contiguous identifier `[A-Za-z_][A-Za-z0-9_]*` *first* (`"letter"`), and only *afterward* checks a reserved-keyword table (`{"let", "in", "fn"}`). Matching prefixes greedily before scanning word boundaries would misclassify `"letter"`, `"format"`, and `"inline"` as keywords!
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-ast-constant-fold" type="construct" level="synthesis" title="Compile-Time Constant Folding Pass Over AST" challenge={true}>
+
+Write a recursive AST optimizer `fold_constants(node)` that simplifies every pure `BinOp` whose two children are both `NUM` nodes (guarding against `ZeroDivisionError` by leaving division by zero unfolded or raising explicitly) without changing program semantics. Verify its correctness on `('+', ('*', ('NUM', 3), ('NUM', 4)), ('VAR', 'x'))`.
+
+<ExerciseSolution hint="Recursively fold left and right children first (bottom-up post-order), then check if both folded children have tag 'NUM'.">
+
+**Solution:**
+
+```python
+def fold_constants(node):
+    tag = node[0]
+    if tag in ("NUM", "VAR"):
+        return node
+    if tag in ("+", "-", "*", "/"):
+        l = fold_constants(node[1])
+        r = fold_constants(node[2])
+        if l[0] == "NUM" and r[0] == "NUM":
+            if tag == "+": return ("NUM", l[1] + r[1])
+            if tag == "-": return ("NUM", l[1] - r[1])
+            if tag == "*": return ("NUM", l[1] * r[1])
+            if r[1] != 0: return ("NUM", l[1] / r[1])
+        return (tag, l, r)
+    return node
+```
+On `('+', ('*', ('NUM', 3), ('NUM', 4)), ('VAR', 'x'))`, post-order folding simplifies `3 * 4` to `('NUM', 12)`, producing `('+', ('NUM', 12), ('VAR', 'x'))`.
+
+</ExerciseSolution>
+
+</Exercise>
+
+</ExerciseSet>
+
+## References & Further Reading
+
+* Abelson, H., & Sussman, G. J. (1996). *Structure and Interpretation of Computer Programs* (2nd ed.), §4.1. MIT Press.
+* DeNero, J. [Composing Programs, §3.5: Interpreters for Languages with Abstraction](https://composingprograms.com/pages/35-interpreters-for-languages-with-abstraction.html).
+* Nystrom, R. (2021). *Crafting Interpreters*, Ch. 4–8. Genever Benning.

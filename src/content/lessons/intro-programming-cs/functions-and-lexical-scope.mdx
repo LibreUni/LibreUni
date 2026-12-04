@@ -1,0 +1,337 @@
+---
+title: Functions, Environment Frames, and Lexical Scope
+kind: lesson
+course: intro-programming-cs
+description: Formal environment-model semantics for function invocation, lexical scoping versus dynamic scoping, closures, nonlocal mutation, and late-binding loop pitfalls.
+estimatedMinutes: 480
+prerequisites:
+  - Deterministic state transitions and variable binding semantics
+  - Precondition and postcondition function contracts
+outcomes:
+  - Trace function evaluation using environment frames, parent pointers, and Python LEGB lookup
+  - Contrast lexical scoping with dynamic scoping on higher-order returned closures
+  - Diagnose and repair late-binding loop closure defects using default parameters or factory bindings
+assessment: Trace a nested closure chain across multiple calls and explain why rebinding an outer name affects or leaves unchanged a captured lexical environment.
+omissions:
+  - Bytecode stack frames, CPython `co_cellvars`, and register calling conventions belong to Computer Architecture and Compilers.
+  - Lambda-calculus beta-reduction and Church encodings belong to Theory of Computation.
+---
+import MathStatement from '../../../components/MathStatement.astro';
+import MathProof from '../../../components/MathProof.astro';
+import Ref from '../../../components/Ref.astro';
+import Quiz from '../../../components/Quiz';
+import CodeRunner from '../../../components/CodeRunner';
+import CodeExercise from '../../../components/CodeExercise';
+import FillInExercise from '../../../components/FillInExercise';
+import CaseStudy from '../../../components/CaseStudy';
+import PlantUML from '../../../components/PlantUML.astro';
+import ExerciseSet from '../../../components/ExerciseSet.astro';
+import Exercise from '../../../components/Exercise.astro';
+import ExerciseSolution from '../../../components/ExerciseSolution.astro';
+import EnvironmentFramePlayground from '../../../components/playgrounds/EnvironmentFramePlayground';
+
+When a function `make_adder(k)` returns an inner function `lambda x: x + k` and exits, its local parameter `k` would vanish if local variables lived solely on a transient call stack. Yet calling `add5 = make_adder(5); add5(12)` still evaluates to `17` long after `make_adder` has returned. Explaining how functions capture state across time requires replacing naive text substitution with the **environment model** of evaluation.
+
+## The Environment Model and Frame Chains
+
+Under the substitution model, function bodies can be evaluated by textually replacing parameters with arguments—until mutation (`nonlocal`) or stateful objects enter the picture. The environment model handles both pure and stateful computation uniformly through linked **environment frames**.
+
+{/* Source tracking: Environment frame model synthesized from Abelson & Sussman, SICP Ch. 3.2, and DeNero, Composing Programs Ch. 1.6. */}
+
+<MathStatement id="environment-frame-definition" kind="definition" title="Environment Frame and Lexical Lookup">
+
+An **environment frame** $E$ maps identifiers to values and holds a pointer $\text{parent}(E)$ to an enclosing frame (or $\bot$ at global). Looking up $x$ searches $E, \text{parent}(E), \dots$ in order, raising <code>NameError</code> if $\bot$ is reached.
+
+</MathStatement>
+
+Python specializes this parent-chain search via the **LEGB** order: **L**ocal frame $\to$ **E**nclosing lexical function frames $\to$ **G**lobal module frame $\to$ **B**uilt-in namespace. Notice that bare assignment (`x = val`) inside a function creates or updates a binding in the *local* frame unless `nonlocal x` or `global x` explicitly redirects writes to an enclosing or global frame.
+
+<PlantUML code={`@startuml
+skinparam shadowing false
+object "Global Frame" as G #EEF2FF {
+  make_counter = <fn>
+  c = <closure step>
+}
+object "f1: make_counter" as F1 #DCFCE7 {
+  parent -> Global
+  start = 10
+  count = 12
+}
+object "f2: step()" as F2 #FEF3C7 {
+  parent -> f1
+  nonlocal count
+}
+F2 --> F1 : "parent pointer"
+F1 --> G : "parent pointer"
+G ..> F1 : "closure retains f1"
+@enduml`} />
+
+**Worked Example 1 (Nested frame resolution).** Consider:
+```python
+rate = 2
+def build(rate):
+    def apply(val):
+        return rate * val
+    return apply
+
+double_it = build(10)
+rate = 99
+print(double_it(4))
+```
+1. `build(10)` opens frame `f1` (parent: `Global`) and binds `rate = 10`.
+2. Evaluating `def apply` constructs a closure object pairing `apply`'s code with `parent = f1`.
+3. `rate = 99` updates only `Global.rate` to `99`; `f1.rate` remains `10`.
+4. `double_it(4)` opens frame `f2` (parent: `f1`) with `val = 4`. Looking up `rate` checks `f2` (absent), then `f1` (found `10`!), returning `40` rather than `396`.
+
+**Counterexample (UnboundLocalError from mixed read-before-write).** Executing:
+```python
+x = 10
+def broken():
+    y = x + 1
+    x = 20
+```
+raises `UnboundLocalError` rather than reading `x = 10`! Because Python determines variable scope statically across the whole function body, the presence of `x = 20` marks `x` as local everywhere in `broken()`, so `x + 1` attempts to read an uninitialized local slot before `x = 20` runs.
+
+<Quiz
+  client:load
+  title="Static scope determination and frame lookup"
+  question="Evaluate the following statements regarding Python function frames and LEGB lookup."
+  options={[
+    { id: '1', text: 'Assigning `x = 5` anywhere inside a function marks `x` as local to that function unless declared `nonlocal` or `global`.', isCorrect: true },
+    { id: '2', text: 'A closure binds its parent pointer to the frame where the function was defined, not where it is called.', isCorrect: true },
+    { id: '3', text: 'When a factory function returns an inner closure, its local frame is immediately destroyed and freed.', isCorrect: false },
+    { id: '4', text: 'Rebinding a global variable automatically mutates shadowed parameters inside existing returned closures.', isCorrect: false }
+  ]}
+  explanation="Python resolves free variables lexically (at definition time). Because the returned closure holds a reference to its enclosing frame, that frame stays alive as long as the closure remains reachable, and outer global rebindings do not overwrite shadowed parameters."
+/>
+
+## Lexical Scoping, Closures, and Nonlocal State
+
+Under **lexical (static) scoping**, a function's parent frame is fixed permanently at the moment the function definition is *evaluated*. Under **dynamic scoping**, a function's parent frame would be the *caller's* frame at the moment of invocation—making a helper function's meaning depend unpredictably on whatever local variable names its caller happened to choose.
+
+<MathStatement id="lexical-closure-invariant" kind="theorem" title="Lexical Closure Isolation" proofId="lexical-closure-proof" dependsOn={[{ id: 'environment-frame-definition' }]}>
+
+Let $f$ be a function defined inside a single execution of enclosing function $g$ with local binding $v = c_0$ in frame $E_g$. If $v$ is never rebound via <code>nonlocal</code> inside $E_g$, then every call to $f$ observes $v = c_0$, independent of any bindings in callers of $f$.
+
+</MathStatement>
+
+<MathProof id="lexical-closure-proof" for="lexical-closure-invariant" collapsible>
+
+When `def f` executes inside frame $E_g$, the closure object stores the environment pointer $\text{env}(f) = E_g$. Any call $f(a)$ allocates a fresh frame $E_f$ with $\text{parent}(E_f) = E_g$, binding only $f$'s parameters and locals. Because `v` is absent from $E_f$, lexical lookup (<Ref id="environment-frame-definition" />) inspects $\text{parent}(E_f) = E_g$ directly without consulting the dynamic caller's frame. Since nothing in $E_g$ mutates $v$, every lookup resolves to $c_0$. ∎
+
+</MathProof>
+
+<EnvironmentFramePlayground client:load />
+
+**Worked Example 2 (The loop-capture pitfall and eager default binding).** Consider constructing three multiplier functions in a loop:
+```python
+bad = [lambda x: x * i for i in range(3)]
+good = [lambda x, factor=i: x * factor for i in range(3)]
+```
+All three lambdas in `bad` share the *same* enclosing frame where the loop variable `i` ends at `2`, so `[fn(10) for fn in bad]` evaluates to `[20, 20, 20]`. By contrast, default parameter values in Python are evaluated *once when the `lambda` (or `def`) executes*, freezing `factor = 0`, `factor = 1`, and `factor = 2` inside each function object so `[fn(10) for fn in good]` yields `[0, 10, 20]`.
+
+<CodeRunner
+  client:load
+  title="Verify closure state retention and loop-binding fix"
+  language="python"
+  code={`def make_accumulator(start):
+    total = start
+    def add(delta):
+        nonlocal total
+        total += delta
+        return total
+    return add
+
+acc = make_accumulator(100)
+print(acc(25), acc(-10), acc(5))
+funcs = [lambda k=i: k * 10 for i in range(3)]
+print([f() for f in funcs])`}
+  output={`125 115 120
+[0, 10, 20]`}
+/>
+
+<FillInExercise
+  client:load
+  title="Compare lexical and dynamic lookup"
+  prompt={`Under lexical scoping, a closure's parent pointer references the frame where the function was [!blank!], whereas under dynamic scoping it would reference the frame of the [!blank!].`}
+  answers={[["defined", "created"], "caller"]}
+  explanation="Lexical (static) scope locks the parent environment pointer at function creation time; dynamic scope walks up the active call stack."
+/>
+
+## Higher-Order Functions and Interface Contracts
+
+Functions in Python are **first-class values**: they can be stored in variables, passed as arguments, and returned as outputs. Higher-order functions separate control patterns (`map`, `filter`, `reduce`, retry wrappers, decorators) from domain predicates.
+
+<CaseStudy
+  client:load
+  title="Avoiding mutable default argument aliasing across calls"
+  scenario="An API helper declares `def append_audit(event, log=[]): log.append(event); return log`. Two separate callers invoke `append_audit('login')` and `append_audit('logout')` expecting isolated 1-element lists."
+  question="Why does Python share state between the two calls, and what pattern establishes isolation?"
+  options={[
+    { id: '1', text: 'Default expressions evaluate once at `def` time, so `log=[]` aliases one list; use `log=None` instead.', isCorrect: true },
+    { id: '2', text: 'Local parameters persist across calls automatically unless deleted manually with `del log` before returning.', isCorrect: false },
+    { id: '3', text: 'Lists passed as defaults are copied shallowly on every invocation except when mutated in place.', isCorrect: false },
+    { id: '4', text: 'Adding `nonlocal log` isolates each invocation into its own fresh list object inside the frame.', isCorrect: false }
+  ]}
+  explanation="Python evaluates default argument expressions once when executing `def`, attaching the resulting object to `fn.__defaults__`. Using `log=None` and `if log is None: log = []` allocates a fresh list per call."
+/>
+
+<CodeExercise
+  client:load
+  title="Fix a mutable default parameter and capture count via nonlocal"
+  code={`def make_bounded_logger(limit):
+    entries = []
+    def record(msg):
+        [!blank!] entries
+        if len(entries) < limit:
+            entries = entries + [msg]
+        return list(entries)
+    return record`}
+  answers={["nonlocal"]}
+  explanation="Because `entries = entries + [msg]` rebinds `entries` inside `record`, declaring `nonlocal entries` tells Python to update the binding in `make_bounded_logger`'s enclosing frame rather than creating an uninitialized local variable."
+/>
+
+## Deliberate Omissions
+
+* **Garbage-collection reference cycles across closures:** Reference-counting cycle collection (`gc` module) for mutually recursive closures belongs to Runtime Systems.
+* **Dynamic `eval`/`exec` namespace injection:** Deliberate dynamic frame manipulation is omitted as unsafe for structured design.
+
+## Exercises
+
+<ExerciseSet>
+
+<Exercise id="ex-env-shadow-trace" type="verify" level="application" title="Environment-Frame Trace Under Shadowing">
+
+Trace the environment frames and exact printed output of the following program:
+```python
+a = 3
+def f(a):
+    def g(b):
+        return a * b + 1
+    a = a + 2
+    return g
+
+h = f(4)
+a = 100
+print(h(5))
+```
+
+<ExerciseSolution hint="Track frame f1 for f(4): notice a = a + 2 runs BEFORE return g updates f1.a to 6.">
+
+**Solution:**
+
+1. `Global`: `a -> 3`, `f -> <fn>`.
+2. `f(4)` allocates `f1` (`parent: Global`) with `a -> 4`.
+3. `def g` binds `g -> <closure [parent f1]>` in `f1`.
+4. `a = a + 2` updates `f1.a` from `4` to `6`, then `f` returns that closure to `Global.h`.
+5. `a = 100` updates `Global.a` to `100` (leaving `f1.a = 6` untouched).
+6. `h(5)` allocates `f2` (`parent: f1`) with `b -> 5`. Lookup finds `a = 6` in `f1`, returning `6 * 5 + 1 = 31`.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-lexical-vs-dynamic" type="describe" level="transfer" title="Lexical Versus Dynamic Scoping Counterexample">
+
+Exhibit a 6-line program (written in pseudo-Python) whose output differs strictly between lexical scoping and dynamic scoping, stating the exact value returned under each rule.
+
+<ExerciseSolution hint="Define a global variable z = 1, a function p() reading z, and a wrapper q(z) calling p().">
+
+**Solution:**
+
+```python
+z = 1
+def p():
+    return z
+def q(z):
+    return p()
+print(q(99))
+```
+* **Lexical scoping (Python):** `p`'s parent frame is `Global` (where `p` was defined), so `p()` reads `Global.z = 1` and prints `1`.
+* **Dynamic scoping:** `p`'s parent frame would be its active caller `q(99)` (where `z = 99`), so `p()` would print `99`.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-loop-closure-repair" type="construct" level="application" title="Factory Function Alternative to Default Parameters">
+
+Without using default parameters (`k=i`), fix `[lambda x: x + i for i in range(4)]` so calling each function on `10` returns `[10, 11, 12, 13]`.
+
+<ExerciseSolution hint="Wrap the lambda creation inside a helper function `make_offset(k)` called on each `i`.">
+
+**Solution:**
+
+```python
+def make_offset(k):
+    return lambda x: x + k
+
+adders = [make_offset(i) for i in range(4)]
+print([f(10) for f in adders])  # [10, 11, 12, 13]
+```
+Each call to `make_offset(i)` allocates a distinct environment frame with its own immutable `k` binding, eliminating shared loop-variable aliasing.
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-compose-church" type="formalise" level="synthesis" title="Functional Pair Representation Without Tuples" challenge={true}>
+
+Using only closures (`def` / `lambda`), implement `pair(a, b)`, `fst(p)`, and `snd(p)` satisfying `fst(pair(a, b)) == a` and `snd(pair(a, b)) == b` for arbitrary values `a, b`, and prove both identities via <Ref id="environment-frame-definition" />.
+
+<ExerciseSolution hint="Represent pair(a, b) as a higher-order dispatcher accepting a two-argument selector function `sel(a, b)`.">
+
+**Solution:**
+
+```python
+def pair(a, b):
+    return lambda sel: sel(a, b)
+
+def fst(p):
+    return p(lambda x, y: x)
+
+def snd(p):
+    return p(lambda x, y: y)
+```
+**Proof:** Calling `pair(a, b)` allocates frame $E_p = \{a \mapsto v_a, b \mapsto v_b\}$ and returns closure `dispatch` with parent $E_p$. Invoking `fst(p)` passes `sel = (lambda x, y: x)` into `dispatch(sel)`, which evaluates `sel(a, b)` in a frame whose parent is $E_p$, resolving `a` to $v_a$ and `b` to $v_b$, and returning $v_a$. Symmetrically `snd(p)` returns $v_b$. ∎
+
+</ExerciseSolution>
+
+</Exercise>
+
+<Exercise id="ex-nonlocal-counter-reset" type="tool" level="application" title="Closure Counter With Reset Dispatch">
+
+Complete the closure returning a `(increment, reset)` pair sharing one private `count` binding.
+
+<CodeExercise
+  client:load
+  title="Shared private closure state"
+  code={`def make_resettable_counter(initial=0):
+    count = initial
+    def inc():
+        nonlocal count
+        count += 1
+        return count
+    def reset():
+        [!blank!] count
+        count = initial
+    return inc, reset`}
+  answers={["nonlocal"]}
+  explanation="Both `inc` and `reset` close over the same enclosing frame allocated by `make_resettable_counter`, so both require `nonlocal count` to mutate that shared binding."
+/>
+
+<ExerciseSolution hint="Both inner functions rebind `count` inside the factory's frame.">
+
+Both `inc` and `reset` share the exact frame pointer to `make_resettable_counter`. Declaring `nonlocal count` in `reset` resets the shared cell back to `initial`.
+
+</ExerciseSolution>
+
+</Exercise>
+
+</ExerciseSet>
+
+## References & Further Reading
+
+* Abelson, H., & Sussman, G. J. (1996). *Structure and Interpretation of Computer Programs* (2nd ed.), §3.2. MIT Press.
+* DeNero, J. [Composing Programs, §1.6: Higher-Order Functions](https://composingprograms.com/pages/16-higher-order-functions.html).
+* [Python 3 Language Reference: Naming and Binding](https://docs.python.org/3/reference/executionmodel.html#naming-and-binding).

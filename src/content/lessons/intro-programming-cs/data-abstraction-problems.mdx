@@ -1,0 +1,234 @@
+---
+title: "Problem Set: Compound Data, Mutability, and Abstraction Barriers"
+course: intro-programming-cs
+kind: problems
+description: Synthesis problems spanning reference aliasing, shallow versus deep copying, ADT representation invariants, Liskov substitution, and hash-table / queue amortization.
+estimatedMinutes: 480
+covers:
+  - references-mutability-and-aliasing
+  - data-abstraction-and-oop
+  - data-structures-foundations-lab
+outcomes:
+  - Trace reference graphs across nested mutations, slicing, and defensive copying boundaries
+  - Formulate and prove representation invariants and Liskov Substitution compliance for ADTs
+  - Analyze hash-table load factors, dynamic-array hysteresis, and amortized queue bounds
+---
+import ProblemSet from '../../../components/ProblemSet.astro';
+import Problem from '../../../components/Problem.astro';
+import ExerciseSolution from '../../../components/ExerciseSolution.astro';
+import CodeExercise from '../../../components/CodeExercise';
+import Ref from '../../../components/Ref.astro';
+
+Synthesis and transfer problems uniting Python's object-reference model, abstract data type barriers, and from-scratch data structures.
+
+<ProblemSet>
+
+<Problem id="prob-ch3-alias-graph" type="verify" level="application" title="Heap Identity Graph Under Mixed Slicing and Rebinding" covers={['references-mutability-and-aliasing']}>
+
+Trace the heap objects and printed output of:
+```python
+x = [1, [2, 3]]
+y = x[:]
+z = x
+y[0] = 9
+y[1].append(4)
+z = [7, 8]
+print(x, y, z)
+print(x is y, x[1] is y[1], x is z)
+```
+
+<ExerciseSolution hint="Track which variables rebind outer references versus mutate shared inner list [2, 3].">
+
+**Solution:**
+
+1. `y = x[:]` creates a new outer list `[1, ref_inner]` aliasing `ref_inner = [2, 3]`.
+2. `z = x` aliases `x`'s outer list.
+3. `y[0] = 9` replaces slot 0 in `y`'s outer list only (`x[0]` stays `1`).
+4. `y[1].append(4)` mutates `ref_inner` in place to `[2, 3, 4]`, visible through both `x[1]` and `y[1]`.
+5. `z = [7, 8]` rebinds `z` to a new list without affecting `x`.
+Output:
+`[1, [2, 3, 4]] [9, [2, 3, 4]] [7, 8]`
+`False True False`
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch3-lru-cache" type="construct" level="synthesis" title="O(1) LRU Cache via HashMap + Doubly Linked List" challenge={true} covers={['references-mutability-and-aliasing', 'data-abstraction-and-oop', 'data-structures-foundations-lab']}>
+
+Design an `LRUCache(capacity)` supporting `get(key)` and `put(key, val)` in $O(1)$ expected time per operation. Specify:
+1. the two internal structures and how they reference nodes without breaking <Ref id="representation-invariant-def" />;
+2. the sentinel `_head` / `_tail` representation invariant; and
+3. why exposing internal `_Node` objects to callers would break both <Ref id="object-identity-vs-equality" /> isolation and cache eviction invariants.
+
+<ExerciseSolution hint="Store key -> _Node in a dict, and link _Node objects in a doubly linked list with sentinel dummy _head and _tail nodes.">
+
+**Solution:**
+
+1. **Internal structure:** `self._map: dict[K, _Node]` maps keys to doubly linked `_Node(key, val, prev, next)` nodes ordered from most recently used (right after `_head`) to least recently used (right before `_tail`).
+2. **Representation Invariant $RI$:**
+   - Sentinel nodes `_head` and `_tail` never hold user keys (`_head.prev is None`, `_tail.next is None`).
+   - `len(_map) <= capacity`, and every key in `_map` appears once in the `_head <-> ... <-> _tail` chain, with `node.next.prev is node` and `node.prev.next is node`.
+3. **Why `_Node` must stay private:** Exposing `_Node` lets callers mutate `.prev`/`.next` or `.key`, corrupting doubly linked symmetry and desynchronizing `_map` from the eviction chain. ∎
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch3-set-hash-tool" type="tool" level="application" title="Immutable Point Hash and Equality Contract" covers={['references-mutability-and-aliasing', 'data-abstraction-and-oop']}>
+
+Complete `ImmutablePoint` so its coordinates are read-only after initialization and `__eq__` / `__hash__` satisfy <Ref id="hash-equality-contract" />.
+
+<CodeExercise
+  client:load
+  title="Immutable hashable Point ADT"
+  code={`class ImmutablePoint:
+    def __init__(self, x: int, y: int):
+        self._x = x
+        self._y = y
+
+    @property
+    def x(self):
+        return self._x
+
+    @property
+    def y(self):
+        return self._y
+
+    def __eq__(self, other):
+        return isinstance(other, ImmutablePoint) and (self._x, self._y) == (other._x, other._y)
+
+    def __hash__(self):
+        return hash((self._x, [!blank!]))`}
+  answers={["self._y"]}
+  explanation="Hashing the immutable tuple (self._x, self._y) ensures equal ImmutablePoint instances always produce equal, constant hashes."
+/>
+
+<ExerciseSolution hint="Include self._y alongside self._x in the hashed tuple.">
+
+Using `@property` without setters prevents external mutation of `_x` and `_y`, maintaining the constant-hash requirement of <Ref id="hash-equality-contract" />.
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch3-lsp-queue" type="negate" level="transfer" title="LSP Failure When Subclassing Queue With Priority Ordering" covers={['data-abstraction-and-oop']}>
+
+A specification defines `FifoQueue` with postcondition: `dequeue()` returns the item inserted earliest among unremoved items. A developer writes `class PriorityQueue(FifoQueue)` overriding `dequeue()` to return the item with minimum key. Prove why `PriorityQueue` violates <Ref id="liskov-substitution" />.
+
+<ExerciseSolution hint="Exhibit a client relying on FIFO order that breaks when handed a PriorityQueue.">
+
+**Solution:**
+
+Take a breadth-first graph traversal client verified against `FifoQueue`: after `q.enqueue((nodeA, 1)); q.enqueue((nodeB, 2))`, `FifoQueue` guarantees the first `q.dequeue()` yields `nodeA` (inserted earliest). If `nodeB` happens to have a lexicographically smaller or lower priority key, `PriorityQueue.dequeue()` returns `nodeB` first, violating `FifoQueue`'s postcondition. Both should share a common `Queue` interface (`push`, `pop`) rather than inheriting one from the other.
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch3-rehash-amortized" type="prove" level="synthesis" title="Amortized O(1) Cost of Doubling HashMap Insertions" covers={['data-structures-foundations-lab']}>
+
+Suppose `HashMap` starts with $M = 4$ buckets, doubles capacity $M \leftarrow 2M$ whenever $n + 1 > 0.75 M$ (rehashing all $n$ existing keys), and each individual bucket insertion takes $O(1)$ expected time. Prove that $N$ consecutive distinct `set` calls starting from empty perform $O(N)$ total rehashing work, yielding $O(1)$ expected amortized time per insertion.
+
+<ExerciseSolution hint="Sum the number of keys rehashed at thresholds 3, 6, 12, ..., up to N, forming a geometric series bounded by 2N.">
+
+**Proof:**
+
+Resizes occur when $n$ crosses $3, 6, 12, \dots, 3 \cdot 2^{k}$, where $3 \cdot 2^k < N$. Let $K$ be the largest index with $3 \cdot 2^K < N$. The total number of entries rehashed across all resizes is:
+$$\sum_{j=0}^{K} 3 \cdot 2^j = 3(2^{K+1} - 1) = 6 \cdot 2^K - 3 < 2N.$$
+Adding the $N$ direct insertions gives $< 3N = O(N)$ total expected work across $N$ insertions, or $O(1)$ expected amortized time per call. ∎
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch3-circular-buffer" type="construct" level="transfer" title="Fixed-Capacity Circular Ring Buffer Invariants" covers={['data-abstraction-and-oop', 'data-structures-foundations-lab']}>
+
+Implement a bounded FIFO queue `RingBuffer(cap)` backed by a single fixed list `[None] * cap` with indices `_head`, `_size`, and `_cap` (no `list.pop(0)` and no dynamic allocation). State its $RI$ and compute the write index for `enqueue`.
+
+<ExerciseSolution hint="Tail write index is (self._head + self._size) % self._cap; dequeue advances _head = (_head + 1) % _cap.">
+
+**Solution:**
+
+* **Representation Invariant $RI$:** $0 \le \text{\_size} \le \text{\_cap}$, $0 \le \text{\_head} < \text{\_cap}$, and the active queue elements in FIFO order occupy slots `(_head + k) % _cap` for $k = 0, \dots, \text{\_size} - 1$.
+* **`enqueue(x)`:** If `_size == _cap`, raise `OverflowError`. Write `self._buf[(self._head + self._size) % self._cap] = x` and increment `_size`.
+* **`dequeue()`:** If `_size == 0`, raise `IndexError`. Read `val = self._buf[self._head]`, clear `self._buf[self._head] = None` (preventing memory leaks of popped references!), set `self._head = (self._head + 1) % self._cap`, decrement `_size`, and return `val`.
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch3-two-stack-min" type="construct" level="transfer" title="O(1) Worst-Case MinStack via Paired Auxiliary Stack" covers={['data-abstraction-and-oop', 'data-structures-foundations-lab']}>
+
+Design `MinStack` supporting `push(x)`, `pop()`, and `get_min()` all in $O(1)$ worst-case time. State its $RI$ and prove `get_min()` stays valid after `pop()`.
+
+<ExerciseSolution hint="Maintain two parallel stacks _vals and _mins where _mins[-1] stores min(_vals) at that depth.">
+
+**Solution:**
+
+Maintain `_vals = []` and `_mins = []`:
+* `push(x)`: `_vals.append(x)`; append `x if not _mins else min(x, _mins[-1])` to `_mins`.
+* `pop()`: pop from both `_vals` and `_mins`.
+* `get_min()`: return `_mins[-1]`.
+**Invariant $RI$:** `len(_vals) == len(_mins)`, and for every prefix $0 \le i < \text{len}(\text{\_vals})$, `_mins[i] == min(_vals[0..i])`. Popping removes index $k-1$ from both stacks, immediately exposing `_mins[k-2] == min(_vals[0..k-2])` in $O(1)$.
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch3-shallow-dict-trap" type="describe" level="application" title="Diagnose Shallow Copy Failure on Configuration Override" covers={['references-mutability-and-aliasing']}>
+
+A server loads `DEFAULT_CFG = {"timeouts": {"read": 5, "write": 10}, "retries": 2}`, then creates per-request overrides via `cfg = DEFAULT_CFG.copy()` and updates `cfg["timeouts"]["read"] = 30`. Explain why all subsequent requests observe `read: 30` and fix it with minimal allocation.
+
+<ExerciseSolution hint="dict.copy() copies only top-level key references, so cfg['timeouts'] still aliases DEFAULT_CFG['timeouts'].">
+
+**Solution:**
+
+`dict.copy()` is a **shallow** copy: `cfg["timeouts"] is DEFAULT_CFG["timeouts"]` stays `True`. Mutating `"read"` inside `cfg["timeouts"]` mutates the shared nested dictionary in `DEFAULT_CFG`!
+**Fix:** Use `copy.deepcopy(DEFAULT_CFG)` when cloning nested config trees, or treat `DEFAULT_CFG` as read-only via `types.MappingProxyType` and allocate a new inner dictionary when overriding `"timeouts"`.
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch3-amortized-potential" type="invented-definition" level="synthesis" title="Potential Function Verification for TwoStackQueue" covers={['data-structures-foundations-lab']}>
+
+Using the potential function $\Phi = 2 \cdot \text{len}(\text{inbox})$ instead of credits, prove <Ref id="two-stack-queue-amortized" /> by verifying amortized cost $\hat{c}_i = c_i + \Phi_i - \Phi_{i-1} \le 3$ for every `enqueue` and `dequeue`.
+
+<ExerciseSolution hint="Compute actual cost c_i and potential change Phi_i - Phi_{i-1} for all three operation cases.">
+
+**Proof:**
+
+1. **`enqueue(x)`:** Actual cost $c_i = 1$ (push to `inbox`). Potential changes by $\Delta \Phi = +2$. Amortized cost: $\hat{c}_i = 1 + 2 = 3$.
+2. **`dequeue()` with non-empty `outbox`:** Actual cost $c_i = 1$ (pop `outbox`). `inbox` unchanged ($\Delta \Phi = 0$). Amortized cost: $\hat{c}_i = 1 + 0 = 1 \le 3$.
+3. **`dequeue()` with empty `outbox` and $|\text{inbox}| = k \ge 1$:** Actual cost $c_i = 2k + 1$ ($k$ pops + $k$ pushes + final pop). `inbox` shrinks from $k$ to $0$, so $\Delta \Phi = -2k$. Amortized cost: $\hat{c}_i = (2k + 1) - 2k = 1 \le 3$.
+
+Since $\Phi_0 = 0$ and $\Phi_m \ge 0$ always, total actual cost $\sum c_i \le \sum \hat{c}_i \le 3m = O(m)$. ∎
+
+</ExerciseSolution>
+
+</Problem>
+
+<Problem id="prob-ch3-equality-symmetry" type="negate" level="application" title="Broken Symmetric Equality Across Subclasses" covers={['references-mutability-and-aliasing', 'data-abstraction-and-oop']}>
+
+Class `Point2D(x, y)` defines `def __eq__(self, o): return isinstance(o, Point2D) and (self.x, self.y) == (o.x, o.y)`. Subclass `LabeledPoint(Point2D)` adds `label` and overrides `__eq__` to require `isinstance(o, LabeledPoint) and super().__eq__(o) and self.label == o.label`. Demonstrate a concrete symmetry violation `a == b` vs `b == a` using `a = Point2D(1, 2)` and `b = LabeledPoint(1, 2, "origin")`.
+
+<ExerciseSolution hint="Evaluate Point2D(1, 2).__eq__(b) versus LabeledPoint(1, 2, 'origin').__eq__(a).">
+
+**Solution:**
+
+* `a == b` calls `Point2D.__eq__(a, b)`. Since `isinstance(b, Point2D)` is `True` and coordinates match, Python evaluates `a == b` as `True`!
+* `b == a` calls `LabeledPoint.__eq__(b, a)`. Since `isinstance(a, LabeledPoint)` is `False`, Python evaluates `b == a` as `False`!
+Thus `a == b != (b == a)` breaks mathematical symmetry of equality—a classic reason to prefer composition (`LabeledPoint` *has a* `Point2D`) over value inheritance.
+
+</ExerciseSolution>
+
+</Problem>
+
+</ProblemSet>
+
+## References & Further Reading
+
+* [Python 3 Language Reference: Data Model](https://docs.python.org/3/reference/datamodel.html).
+* Abelson, H., & Sussman, G. J. (1996). *Structure and Interpretation of Computer Programs* (2nd ed.), Ch. 2–3. MIT Press.
+* Cormen, T. H., Leiserson, C. E., Rivest, R. L., & Stein, C. (2022). *Introduction to Algorithms* (4th ed.), Ch. 10–11, 16. MIT Press.

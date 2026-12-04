@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { loadCourseStructure } from '../src/lib/courseStructure.mjs';
 
 const defaultRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const defaultActiveCourses = ['calculus-intro', 'computer-architecture', 'operating-systems', 'database-systems'];
+const defaultActiveCourses = ['calculus-intro', 'computer-architecture', 'operating-systems', 'database-systems', 'intro-programming-cs'];
 
 export const stripNonLessonText = (html) =>
   html
